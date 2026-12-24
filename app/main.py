@@ -19,6 +19,7 @@ RECEIPTS_DIR = APP_DIR / 'private_uploads' / 'expense_receipts'
 PAYOUT_PROOFS_DIR = APP_DIR / 'private_uploads' / 'payout_proofs'
 load_dotenv(APP_DIR / '.env')
 DB_PATH = Path(os.getenv('DB_PATH', str(APP_DIR / 'data' / 'majestic_usdt.sqlite3'))).expanduser()
+DATABASE_URL = os.getenv('DATABASE_URL', '').strip()
 BOT_TOKEN = os.getenv('BOT_TOKEN', '').strip()
 TRONGRID_API_KEY = os.getenv('TRONGRID_API_KEY', '').strip()
 USDT_CONTRACT = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'
@@ -36,7 +37,10 @@ def database_read_uri() -> str:
     return DB_PATH.expanduser().resolve().as_uri() + '?mode=ro'
 
 
-def connect() -> sqlite3.Connection:
+def connect():
+    if DATABASE_URL:
+        from app.db_compat import connect_postgres
+        return connect_postgres(DATABASE_URL, readonly=True)
     if not DB_PATH.is_file():
         raise HTTPException(503, f'Database file not found: {DB_PATH}. Copy the existing majestic_usdt.sqlite3; do not start with an empty database.')
     con = sqlite3.connect(database_read_uri(), uri=True, timeout=10)
@@ -97,6 +101,18 @@ def backup_database() -> Path:
 
 @contextmanager
 def write_connect():
+    if DATABASE_URL:
+        from app.db_compat import connect_postgres
+        con = connect_postgres(DATABASE_URL)
+        try:
+            yield con
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+        return
     if not DB_PATH.is_file():
         raise HTTPException(503, 'Existing database is missing; refusing to create an empty database')
     backup_database()
@@ -258,6 +274,9 @@ def dev_config(request: Request):
 @app.get('/health')
 def health():
     with connect() as con:
+        if DATABASE_URL:
+            con.execute('SELECT 1').fetchone()
+            return {'status': 'ok', 'database': 'supabase-postgres', 'integrity_check': 'managed-by-postgres', 'read_only': True}
         integrity = con.execute('PRAGMA integrity_check').fetchone()[0]
         return {'status': 'ok' if integrity == 'ok' else 'error', 'database': DB_PATH.name, 'integrity_check': integrity, 'read_only': True}
 
