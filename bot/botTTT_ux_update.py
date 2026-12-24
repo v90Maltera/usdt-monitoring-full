@@ -2707,12 +2707,6 @@ async def payout_hash_handler(message: Message, bot: Bot):
 async def monitor_once(bot: Bot) -> dict:
     """Run one bounded TRON scan; safe to invoke from a scheduled serverless request."""
     totals = {"wallets": 0, "new_transactions": 0, "notifications": 0, "failed_wallets": 0}
-    with db() as c:
-        c.execute("""CREATE TABLE IF NOT EXISTS wallet_monitor_state (
-            wallet_id INTEGER PRIMARY KEY,
-            last_txid TEXT NOT NULL DEFAULT '',
-            FOREIGN KEY(wallet_id) REFERENCES wallets(id)
-        )""")
     wallet_rows = wallets()
     totals["wallets"] = len(wallet_rows)
     if not wallet_rows:
