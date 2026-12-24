@@ -301,6 +301,7 @@ def test_member_scope_and_request_creation(tmp_path, monkeypatch):
             assert False, 'Expected simulated database failure'
     finally:
         module.write_connect = original_write_connect
+    assert not list(module.PAYOUT_PROOFS_DIR.glob(f'{second_id}-*.png'))
     assert not (module.PAYOUT_PROOFS_DIR / f'{second_id}.png').exists()
 
     expense = client.post('/api/v1/requests/expenses', headers=member_headers, data={
@@ -395,3 +396,22 @@ def test_manual_balance_refresh_uses_trongrid_and_updates_only_successful_wallet
     assert response.json()['items'][0]['balance'] == '10'
     assert client.get('/api/v1/wallets', headers={'X-Dev-User':'999'}).json()[0]['blockchain_balance'] == '10'
     assert list((tmp_path / 'backups').glob('*.sqlite3'))
+
+def test_read_only_database_preflight(tmp_path):
+    import json
+    import subprocess
+
+    db_path = tmp_path / 'majestic_usdt.sqlite3'
+    make_database(db_path)
+    before = db_path.stat().st_size
+    result = subprocess.run(
+        [sys.executable, str(ROOT / 'deploy' / 'preflight.py'), '--db', str(db_path)],
+        check=True, capture_output=True, text=True,
+    )
+    report = json.loads(result.stdout)
+    assert report['status'] == 'pass'
+    assert report['read_only'] is True
+    assert report['integrity_check'] == 'ok'
+    assert report['row_counts']['wallets'] == 1
+    assert db_path.stat().st_size == before
+
