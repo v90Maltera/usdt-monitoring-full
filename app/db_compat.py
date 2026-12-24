@@ -180,6 +180,19 @@ class PostgresCompatConnection:
             cur.close()
             raise sqlite3.Error(str(exc)) from exc
 
+    def executemany(self, sql: str, seq_of_params: Iterable[Iterable[Any]]):
+        translated = self._translate(sql)
+        cur = self._conn.cursor()
+        try:
+            cur.executemany(translated, [tuple(item) for item in seq_of_params])
+            return CompatCursor(cur)
+        except errors.IntegrityError as exc:
+            cur.close()
+            raise sqlite3.IntegrityError(str(exc)) from exc
+        except errors.Error as exc:
+            cur.close()
+            raise sqlite3.Error(str(exc)) from exc
+
     def commit(self):
         self._conn.commit()
 
