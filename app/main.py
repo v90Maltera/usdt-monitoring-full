@@ -881,10 +881,12 @@ def set_payout_status(request_id: int, payload: dict = Body(...), user: dict = D
         if not re.fullmatch(r'[0-9a-f]{64}', tx):
             raise HTTPException(422,'A valid 64-character TRON transaction hash is required to confirm payment')
         with connect() as check_con:
-            require_columns(check_con,'payout_requests',{'id','status','wallet_address','amount'})
-            payout=check_con.execute('SELECT status,wallet_address,amount FROM payout_requests WHERE id=?',(request_id,)).fetchone()
+            require_columns(check_con,'payout_requests',{'id','status','wallet_address','amount','confirmation_admin_id'})
+            payout=check_con.execute('SELECT status,wallet_address,amount,confirmation_admin_id FROM payout_requests WHERE id=?',(request_id,)).fetchone()
             if not payout: raise HTTPException(404,'Request not found')
             if payout['status']!='awaiting_confirmation': raise HTTPException(409,f"Invalid transition {payout['status']} -> paid")
+            if payout['confirmation_admin_id'] is None or int(payout['confirmation_admin_id']) != int(user['id']):
+                raise HTTPException(409,'Only the administrator who started confirmation can verify this payout')
             verify_tron_payout(tx,str(payout['wallet_address']),str(payout['amount']))
     with write_connect() as con:
         require_columns(con,'payout_requests',{'id','status','admin_id','confirmation_admin_id','confirmation_started_at','paid_at','tx_hash'})
@@ -895,6 +897,8 @@ def set_payout_status(request_id: int, payload: dict = Body(...), user: dict = D
         if status=='awaiting_confirmation':
             con.execute('UPDATE payout_requests SET status=?,confirmation_admin_id=?,confirmation_started_at=?,admin_id=? WHERE id=?',(status,int(user['id']),now,int(user['id']),request_id))
         elif status=='paid':
+            if row['confirmation_admin_id'] is None or int(row['confirmation_admin_id']) != int(user['id']):
+                raise HTTPException(409,'Only the administrator who started confirmation can verify this payout')
             duplicate=con.execute("SELECT 1 FROM payout_requests WHERE lower(COALESCE(tx_hash,''))=? AND id<>? AND status='paid' LIMIT 1",(tx,request_id)).fetchone()
             if duplicate: raise HTTPException(409,'This TXID is already assigned to another paid request')
             con.execute('UPDATE payout_requests SET status=?,paid_at=?,tx_hash=?,admin_id=? WHERE id=?',(status,now,tx,int(user['id']),request_id))
