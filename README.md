@@ -70,9 +70,9 @@ LOCAL_DEV_AUTH=true
 
 ## Реализовано в интерфейсе
 
-**Администратор:** обзор, создание/переименование/удаление кошельков (удаление блокируется при наличии истории), привязка и отвязка кошельков, ручное обновление балансов через TRONGrid, публикация и закрепление адреса кошелька в привязанной Telegram-группе, список групп, история переводов с фильтрами по группе и кошельку, ручные расходы, удаление записей расходов, аналитика расходов за 24 часа / 7 дней / 30 дней / всё время, разбивка по группам и кошелькам, CSV-экспорт, обработка заявок на выплаты и расходы, просмотр скриншотов заявок.
+**Администратор:** обзор, создание/переименование/удаление кошельков (удаление блокируется при наличии истории), привязка и отвязка кошельков, ручное обновление балансов через TRONGrid, публикация и закрепление адреса кошелька в привязанной Telegram-группе, список групп, история переводов с фильтрами и пагинацией, ручные расходы, удаление записей расходов, групповой drill-down расходов (группа → кошелёк → период), аналитика за 24 часа / 7 дней / 30 дней / всё время, разбивка по группам и кошелькам, CSV-экспорт, пагинация очередей выплат и расходов, обработка заявок, просмотр подтверждений.
 
-**Участник:** список только тех зарегистрированных Telegram-групп, в которых Telegram подтвердил членство, баланс и кошельки выбранной группы, транзакции и расходы этой группы, создание заявки на выплату, создание заявки на расход со скриншотом-подтверждением (необязательно), история только собственных заявок.
+**Участник:** список только тех зарегистрированных Telegram-групп, в которых Telegram подтвердил членство, баланс и кошельки выбранной группы, ручное обновление баланса каждого кошелька, постраничная история переводов с фильтром по кошельку, постраничные расходы и заявки группы, создание заявки на выплату, создание заявки на расход со скриншотом-подтверждением (необязательно), история только собственных заявок и доступ к собственным подтверждениям.
 
 **Изоляция доступа:** все проверки выполняются на backend. Обычный участник не получает администраторские API, чужие заявки, чужие группы или данные другой группы; для групповых данных членство повторно проверяется через Telegram Bot API.
 
@@ -96,11 +96,11 @@ LOCAL_DEV_AUTH=true
 - `GET /api/v1/overview`
 - `GET /api/v1/wallets`, `POST /api/v1/wallets`, `PATCH /api/v1/wallets/{id}`, `PUT /api/v1/wallets/{id}/group`, `DELETE /api/v1/wallets/{id}`
 - `GET /api/v1/groups`, `GET /api/v1/member/groups`
-- `GET /api/v1/transactions` (фильтры `wallet_id` и `group_id`), `GET /api/v1/expenses`, `GET /api/v1/expenses/report`, `GET /api/v1/expenses/export`, `DELETE /api/v1/expenses/{id}`
-- `GET /api/v1/requests/payouts`, `POST /api/v1/requests/payouts`, `POST /api/v1/requests/payouts/{id}/status`
-- `GET /api/v1/requests/expenses`, `POST /api/v1/requests/expenses`, `POST /api/v1/requests/expenses/{id}/decision`, `GET /api/v1/requests/expenses/{id}/screenshot`
+- `GET /api/v1/transactions` (фильтры `wallet_id` и `group_id`, `limit`/`offset`), `GET /api/v1/transactions/count`, `GET /api/v1/expenses`, `GET /api/v1/expenses/count`, `GET /api/v1/expenses/report`, `GET /api/v1/expenses/export`, `DELETE /api/v1/expenses/{id}`
+- `GET /api/v1/requests/payouts`, `GET /api/v1/requests/payouts/count`, `POST /api/v1/requests/payouts`, `POST /api/v1/requests/payouts/{id}/status`, `GET/POST /api/v1/requests/payouts/{id}/proof`
+- `GET /api/v1/requests/expenses`, `GET /api/v1/requests/expenses/count`, `POST /api/v1/requests/expenses`, `POST /api/v1/requests/expenses/{id}/decision`, `GET /api/v1/requests/expenses/{id}/screenshot`
 - `POST /api/v1/admin/expenses`, `POST /api/v1/admin/wallets/refresh-balances`, `POST /api/v1/admin/wallets/{id}/pin`
-- `GET /api/v1/member/requests`, `GET /api/v1/member/group-data`
+- `GET /api/v1/member/requests`, `GET /api/v1/member/group-data` (пагинация и фильтр кошелька), `GET /api/v1/member/group-expense-requests`, `POST /api/v1/member/wallets/{id}/refresh`
 - `GET /api/v1/admin/database-audit`
 
 Заявки на расход принимают необязательный скриншот JPG/PNG/WEBP до 8 МБ. При отправке заявки backend уведомляет администраторов в личном Telegram-чате; для этого администраторы должны заранее нажать `/start` у бота.
