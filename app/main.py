@@ -244,7 +244,11 @@ def dev_config(request: Request):
     peer = request.client.host if request.client else ''
     enabled = LOCAL_DEV_AUTH and host in {'localhost','127.0.0.1','::1'} and peer in {'127.0.0.1','::1','testclient'}
     dev_user = min(ADMIN_IDS) if ADMIN_IDS else 1
-    body = f'window.LOCAL_DEV_AUTH = {str(enabled).lower()}; window.LOCAL_DEV_USER = {dev_user};'
+    body = (
+        f'window.LOCAL_DEV_AUTH = {str(enabled).lower()}; '
+        f'const requestedDevUser = Number(new URLSearchParams(window.location.search).get("dev_user")); '
+        f'window.LOCAL_DEV_USER = Number.isSafeInteger(requestedDevUser) && requestedDevUser > 0 ? requestedDevUser : {dev_user};'
+    )
     return Response(body, media_type='application/javascript', headers={'Cache-Control':'no-store'})
 
 @app.get('/health')
