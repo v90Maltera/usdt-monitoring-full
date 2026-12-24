@@ -242,12 +242,12 @@ def init_db():
             added_by INTEGER,
             updated_at INTEGER NOT NULL
         )""")
-    c.execute("""CREATE TABLE IF NOT EXISTS wallet_monitor_state (
+        c.execute("""CREATE TABLE IF NOT EXISTS wallet_monitor_state (
             wallet_id INTEGER PRIMARY KEY,
             last_txid TEXT NOT NULL DEFAULT '',
             FOREIGN KEY(wallet_id) REFERENCES wallets(id)
         )""")
-    c.execute("""CREATE TABLE IF NOT EXISTS bot_fsm_state (
+        c.execute("""CREATE TABLE IF NOT EXISTS bot_fsm_state (
             storage_key TEXT PRIMARY KEY,
             state TEXT,
             data TEXT NOT NULL DEFAULT '{}',
