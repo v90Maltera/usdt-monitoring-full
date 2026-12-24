@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import sqlite3
-import sys
 from pathlib import Path
 
 REQUIRED_COLUMNS = {
@@ -31,7 +30,8 @@ def main() -> int:
 
     try:
         uri = source.as_uri() + "?mode=ro"
-        with sqlite3.connect(uri, uri=True, timeout=10) as con:
+        con = sqlite3.connect(uri, uri=True, timeout=10)
+        try:
             integrity = con.execute("PRAGMA integrity_check").fetchone()[0]
             tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             missing_tables = sorted(set(REQUIRED_COLUMNS) - tables)
@@ -45,6 +45,8 @@ def main() -> int:
                 table: int(con.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0])
                 for table in sorted(set(REQUIRED_COLUMNS) & tables)
             }
+        finally:
+            con.close()
         ok = integrity == "ok" and not missing_tables and not missing_columns
         report = {
             "status": "pass" if ok else "fail",
