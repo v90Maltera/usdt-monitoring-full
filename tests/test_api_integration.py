@@ -242,6 +242,17 @@ def test_member_scope_and_request_creation(tmp_path, monkeypatch):
         'group_id': -100123, 'wallet_address': tron_address(101), 'amount': '2.5', 'purpose': 'Member request'
     })
     assert payout.status_code == 201 and payout.json()['requester_id'] == 1001
+    module.telegram_send_message = lambda chat_id, message: 123
+    admin_headers = {'X-Dev-User':'999'}
+    payout_id = payout.json()['id']
+    assert client.post(f'/api/v1/requests/payouts/{payout_id}/status', headers=admin_headers, json={'status':'awaiting_confirmation'}).status_code == 200
+    proof_png = b'\\x89PNG\\r\\n\\x1a\\n' + b'manual-proof'
+    manual_paid = client.post(f'/api/v1/requests/payouts/{payout_id}/proof', headers=admin_headers,
+                              files={'screenshot':('proof.png',io.BytesIO(proof_png),'image/png')})
+    assert manual_paid.status_code == 200 and manual_paid.json()['status'] == 'paid'
+    assert manual_paid.json()['tx_hash'] is None
+    assert client.get(f'/api/v1/requests/payouts/{payout_id}/proof', headers=member_headers).content == proof_png
+    assert client.get('/api/v1/requests/payouts', headers=admin_headers).json()[0]['has_screenshot'] is True
     expense = client.post('/api/v1/requests/expenses', headers=member_headers, data={
         'group_id': '-100123', 'amount': '1.25', 'note': 'Member expense'
     })
