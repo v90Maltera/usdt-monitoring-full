@@ -1760,7 +1760,7 @@ async def show_wallet_history(message: Message, wallet_id: int, edit: bool = Fal
     else:
         lines=[f"📊 <b>ИСТОРИЯ ПЕРЕВОДОВ · {esc(wallet['name'])}</b>"]
         for tx in rows:
-            incoming=str(tx["to_address"]).lower()==str(tx["wallet_address"]).lower()
+            incoming=str(tx["to_address"]).strip()==str(tx["wallet_address"]).strip()
             sign="+" if incoming else "−"; label="📥 Поступление" if incoming else "📤 Списание"
             lines.append(f"\n{label}: <b>{sign}{money(Decimal(str(tx['amount'])))} USDT</b>\n{fmt_time(tx['block_timestamp'])}\n🔗 {explorer(tx['txid'])}")
         text="\n".join(lines)
@@ -1945,7 +1945,7 @@ async def cmd_transactions(message: Message):
         return
     lines = [panel_text("Последние переводы USDT", f"Показаны последние {len(rows)} операций"), ""]
     for r in rows:
-        sign = "+" if r["to_address"].lower() == wallets_address(r["wallet_id"]).lower() else "−"
+        sign = "+" if r["to_address"].strip() == wallets_address(r["wallet_id"]).strip() else "−"
         lines.append(f"• {r['name']}: {sign}{r['amount']} USDT\n  {fmt_time(r['block_timestamp'])}\n  {explorer(r['txid'])}")
     await message.answer("\n".join(lines), reply_markup=admin_home_keyboard(), disable_web_page_preview=True)
 
@@ -2444,7 +2444,7 @@ async def payout_callback(callback: CallbackQuery, bot: Bot):
             else:
                 lines = ["🧾 <b>ПОСЛЕДНИЕ ПЕРЕВОДЫ USDT</b>"]
                 for tx in tx_rows:
-                    sign = "+" if tx["to_address"].lower() == wallets_address(tx["wallet_id"]).lower() else "−"
+                    sign = "+" if tx["to_address"].strip() == wallets_address(tx["wallet_id"]).strip() else "−"
                     lines.append(f"• {esc(str(tx['name']))}: {sign}{tx['amount']} USDT\n  {fmt_time(tx['block_timestamp'])}\n  {explorer(tx['txid'])}")
                 history_text = "\n".join(lines)
             await callback.message.answer(history_text, disable_web_page_preview=True)
