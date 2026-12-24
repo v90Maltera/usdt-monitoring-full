@@ -2,7 +2,7 @@
 
 ## Архитектура
 
-- **Vercel Hobby** — FastAPI API, Telegram webhook и Mini App из папки `web/`.
+- **Vercel Hobby** — FastAPI API, Telegram webhook и Mini App из папки `web/`. Бесплатный Hobby разрешён только для личного некоммерческого использования.
 - **Supabase Free** — PostgreSQL вместо локальной SQLite и планировщик `pg_cron`.
 - **Telegram Bot API webhook** — вместо постоянного polling.
 - **Supabase Cron** — вызывает TRON monitor каждые 5 минут.
@@ -17,7 +17,7 @@
 - Vercel Hobby Cron не используется: пятиминутный запуск обеспечивает Supabase Cron.
 - Telegram-фото в Mini App проходят через серверless-лимит тела запроса Vercel; интерфейс автоматически сжимает крупные изображения до 3.8 MB перед отправкой. Исходная SQLite не изменяется.
 
-Бесплатные тарифы не дают SLA и гарантии бесперебойной работы. Если Supabase приостановит проект или исчерпаются лимиты, сервис временно перестанет отвечать до восстановления/сброса лимита.
+Бесплатные тарифы не дают SLA и гарантии бесперебойной работы. Supabase может приостановить Free-проект после недели низкой активности; периодический Cron сам по себе не гарантирует защиту от паузы. Если проект приостановлен или исчерпаны лимиты, сервис временно перестанет отвечать до восстановления/сброса лимита. Vercel Hobby нельзя использовать для коммерческого сервиса — для этого условия Vercel требуют другой план.
 
 ## 1. Создай Supabase проект
 
@@ -135,7 +135,14 @@ Health должен вернуть `status: ok` и `database: supabase-postgres`
 
 Задание `usdt-monitor-tron-every-five-minutes` будет вызывать `/internal/tron-monitor` по расписанию `*/5 * * * *`. Endpoint защищён отдельным секретом и advisory transaction lock от параллельного запуска.
 
-Проверяй запуски в Supabase Cron → Jobs / Job Runs.
+Проверяй расписание в Supabase Cron → Jobs / Job Runs. Поскольку `pg_net` отправляет HTTP-запрос асинхронно, фактические HTTP-ответы дополнительно смотри так:
+
+```sql
+select id, status_code, error_msg, created
+from net._http_response
+order by created desc
+limit 20;
+```
 
 ## 7. Переключи Telegram на webhook
 
