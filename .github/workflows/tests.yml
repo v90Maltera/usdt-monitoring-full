@@ -24,7 +24,7 @@ jobs:
           pip install -r requirements-dev.txt
       - name: Compile Python modules
         run: |
-          python -m compileall -q app bot deploy tests main.py
+          python -m compileall -q app bot deploy tests
           bash -n deploy/ubuntu-install.sh
       - name: Validate frontend JavaScript
         run: node --check web/app.js
