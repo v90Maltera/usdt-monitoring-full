@@ -31,10 +31,15 @@ origins = [x.strip() for x in os.getenv('CORS_ORIGINS', 'http://localhost:5173')
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True, allow_methods=['GET','POST','PATCH','DELETE','OPTIONS'], allow_headers=['*'])
 
 
+def database_read_uri() -> str:
+    # Convert Windows paths and paths containing spaces or URI characters safely.
+    return DB_PATH.expanduser().resolve().as_uri() + '?mode=ro'
+
+
 def connect() -> sqlite3.Connection:
     if not DB_PATH.is_file():
         raise HTTPException(503, f'Database file not found: {DB_PATH}. Copy the existing majestic_usdt.sqlite3; do not start with an empty database.')
-    con = sqlite3.connect(f'file:{DB_PATH}?mode=ro', uri=True, timeout=10)
+    con = sqlite3.connect(database_read_uri(), uri=True, timeout=10)
     con.row_factory = sqlite3.Row
     con.execute('PRAGMA query_only=ON')
     return con
@@ -61,7 +66,7 @@ def backup_database() -> Path:
     folder = APP_DIR / 'backups'
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / f"{DB_PATH.stem}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S_%f')}.sqlite3"
-    src = sqlite3.connect(f'file:{DB_PATH}?mode=ro', uri=True, timeout=15)
+    src = sqlite3.connect(database_read_uri(), uri=True, timeout=15)
     dst = sqlite3.connect(str(target), timeout=15)
     try:
         src.backup(dst)
