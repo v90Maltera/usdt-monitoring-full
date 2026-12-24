@@ -328,17 +328,64 @@ def member_groups(user: dict = Depends(current_user)):
         return result
 
 @app.get('/api/v1/member/group-data')
-def member_group_data(group_id: int, user: dict = Depends(current_user)):
+def member_group_data(
+    group_id:int,
+    transactions_limit:int=Query(50,ge=1,le=100), transactions_offset:int=Query(0,ge=0),
+    expenses_limit:int=Query(50,ge=1,le=100), expenses_offset:int=Query(0,ge=0),
+    wallet_id:int|None=None, user:dict=Depends(current_user)
+):
     if not telegram_group_member(group_id,int(user['id'])): raise HTTPException(403,'You are not a member of this Telegram group')
     with connect() as con:
         wallets=[dict(r) for r in con.execute('SELECT id,name,address,blockchain_balance,balance_updated_at FROM wallets WHERE group_id=? ORDER BY id',(group_id,))]
-        transactions=[]
-        expenses=[]
+        if wallet_id is not None and not any(int(w['id'])==wallet_id for w in wallets): raise HTTPException(404,'Wallet not found in this group')
+        transactions=[]; expenses=[]; transaction_total=0; expense_total=0
         if table_exists(con,'transactions'):
-            transactions=[dict(r) for r in con.execute('SELECT t.*,w.name AS wallet_name,w.address AS wallet_address FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE w.group_id=? ORDER BY t.block_timestamp DESC LIMIT 50',(group_id,))]
+            tx_where='w.group_id=?'; tx_params=[group_id]
+            if wallet_id is not None: tx_where+=' AND t.wallet_id=?'; tx_params.append(wallet_id)
+            transaction_total=int(con.execute('SELECT COUNT(*) FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE '+tx_where,tuple(tx_params)).fetchone()[0])
+            transactions=[dict(r) for r in con.execute('SELECT t.*,w.name AS wallet_name,w.address AS wallet_address FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE '+tx_where+' ORDER BY t.block_timestamp DESC,t.id DESC LIMIT ? OFFSET ?',tuple(tx_params+[transactions_limit,transactions_offset]))]
         if table_exists(con,'expenses') and 'group_id' in {r['name'] for r in con.execute('PRAGMA table_info("expenses")')}:
-            expenses=[dict(r) for r in con.execute('SELECT e.*,w.name AS wallet_name FROM expenses e LEFT JOIN wallets w ON w.id=e.wallet_id WHERE e.group_id=? ORDER BY e.created_at DESC LIMIT 50',(group_id,))]
-        return {'wallets':wallets,'transactions':transactions,'expenses':expenses}
+            ex_where='e.group_id=?'; ex_params=[group_id]
+            if wallet_id is not None: ex_where+=' AND e.wallet_id=?'; ex_params.append(wallet_id)
+            expense_total=int(con.execute('SELECT COUNT(*) FROM expenses e WHERE '+ex_where,tuple(ex_params)).fetchone()[0])
+            expenses=[dict(r) for r in con.execute('SELECT e.*,w.name AS wallet_name FROM expenses e LEFT JOIN wallets w ON w.id=e.wallet_id WHERE '+ex_where+' ORDER BY e.created_at DESC,e.id DESC LIMIT ? OFFSET ?',tuple(ex_params+[expenses_limit,expenses_offset]))]
+        return {'wallets':wallets,'transactions':transactions,'expenses':expenses,'transaction_total':transaction_total,'expense_total':expense_total,'transactions_limit':transactions_limit,'transactions_offset':transactions_offset,'expenses_limit':expenses_limit,'expenses_offset':expenses_offset}
+
+@app.get('/api/v1/member/group-expense-requests')
+def member_group_expense_requests(
+    group_id:int, limit:int=Query(8,ge=1,le=50), offset:int=Query(0,ge=0), user:dict=Depends(current_user)
+):
+    if not telegram_group_member(group_id,int(user['id'])): raise HTTPException(403,'You are not a member of this Telegram group')
+    with connect() as con:
+        if not table_exists(con,'expense_requests'): return {'items':[],'total':0,'limit':limit,'offset':offset}
+        total=int(con.execute('SELECT COUNT(*) FROM expense_requests WHERE group_id=?',(group_id,)).fetchone()[0])
+        items=[dict(r) for r in con.execute('SELECT er.id,er.amount,er.note,er.status,er.created_at,er.decided_at,er.requester_name,er.wallet_id,w.name AS wallet_name FROM expense_requests er LEFT JOIN wallets w ON w.id=er.wallet_id WHERE er.group_id=? ORDER BY er.id DESC LIMIT ? OFFSET ?',(group_id,limit,offset))]
+        return {'items':items,'total':total,'limit':limit,'offset':offset}
+
+@app.post('/api/v1/member/wallets/{wallet_id}/refresh')
+def member_refresh_wallet_balance(wallet_id:int,user:dict=Depends(current_user)):
+    with connect() as con:
+        wallet=con.execute('SELECT id,name,address,group_id FROM wallets WHERE id=?',(wallet_id,)).fetchone()
+    if not wallet: raise HTTPException(404,'Wallet not found')
+    if wallet['group_id'] is None or not telegram_group_member(int(wallet['group_id']),int(user['id'])): raise HTTPException(403,'Wallet is not available in your Telegram groups')
+    owner_hex=tron_address_hex(str(wallet['address']))
+    contract_hex=tron_address_hex(USDT_CONTRACT)
+    if not owner_hex or not contract_hex: raise HTTPException(409,'Invalid stored TRON address or USDT contract')
+    payload={'owner_address':owner_hex,'contract_address':contract_hex,'function_selector':'balanceOf(address)','parameter':owner_hex[2:].lower().rjust(64,'0'),'visible':False}
+    headers={'Content-Type':'application/json','Accept':'application/json'}
+    if TRONGRID_API_KEY: headers['TRON-PRO-API-KEY']=TRONGRID_API_KEY
+    request=urllib.request.Request('https://api.trongrid.io/wallet/triggerconstantcontract',data=json.dumps(payload).encode(),headers=headers,method='POST')
+    try:
+        with urllib.request.urlopen(request,timeout=20) as response: body=json.loads(response.read().decode('utf-8'))
+        values=body.get('constant_result') or []
+        if body.get('result',{}).get('result') is False or not values: raise ValueError('TRONGrid did not return balanceOf result')
+        balance=Decimal(int(values[0],16))/Decimal(10**6)
+    except Exception as exc: raise HTTPException(502,f'Could not refresh TRON balance: {str(exc)[:180]}') from exc
+    now=int(time.time())
+    with write_connect() as con:
+        require_columns(con,'wallets',{'id','blockchain_balance','balance_updated_at'})
+        con.execute('UPDATE wallets SET blockchain_balance=?,balance_updated_at=? WHERE id=?',(format(balance,'f'),now,wallet_id))
+    return {'wallet_id':wallet_id,'balance':format(balance,'f'),'balance_updated_at':now}
 
 @app.get('/api/v1/transactions')
 def get_transactions(limit:int=Query(50,ge=1,le=200), offset:int=Query(0,ge=0), wallet_id:int|None=None, group_id:int|None=None, _:dict=Depends(admin)):
