@@ -94,11 +94,17 @@ class PostgresCompatConnection:
         if match:
             table = match.group(1)
             return (
-                "SELECT (ordinal_position - 1)::int AS cid, column_name AS name, "
-                "data_type AS type, CASE WHEN is_nullable='NO' THEN 1 ELSE 0 END AS notnull, "
-                "column_default AS dflt_value, 0::int AS pk "
-                "FROM information_schema.columns WHERE table_schema=current_schema() "
-                f"AND table_name='{table}' ORDER BY ordinal_position"
+                "SELECT (c.ordinal_position - 1)::int AS cid, c.column_name AS name, "
+                "c.data_type AS type, CASE WHEN c.is_nullable='NO' THEN 1 ELSE 0 END AS notnull, "
+                "c.column_default AS dflt_value, "
+                "CASE WHEN EXISTS (SELECT 1 FROM pg_constraint con "
+                "JOIN pg_class rel ON rel.oid=con.conrelid "
+                "JOIN pg_namespace ns ON ns.oid=rel.relnamespace "
+                "JOIN pg_attribute att ON att.attrelid=rel.oid AND att.attnum=ANY(con.conkey) "
+                "WHERE con.contype='p' AND ns.nspname=current_schema() "
+                f"AND rel.relname='{table}' AND att.attname=c.column_name) THEN 1 ELSE 0 END AS pk "
+                "FROM information_schema.columns c WHERE c.table_schema=current_schema() "
+                f"AND c.table_name='{table}' ORDER BY c.ordinal_position"
             )
         match = re.fullmatch(
             r'\s*PRAGMA\s+index_list\s*\(\s*["\']?([A-Za-z_][A-Za-z0-9_]*)["\']?\s*\)\s*;?\s*',
