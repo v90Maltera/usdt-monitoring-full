@@ -263,7 +263,7 @@ def test_member_scope_and_request_creation(tmp_path, monkeypatch):
     admin_headers = {'X-Dev-User':'999'}
     payout_id = payout.json()['id']
     assert client.post(f'/api/v1/requests/payouts/{payout_id}/status', headers=admin_headers, json={'status':'awaiting_confirmation'}).status_code == 200
-    proof_png = b'\x89PNG\r\n\1a\n' + b'manual-proof'
+    proof_png = b'\x89PNG\r\n\x1a\n' + b'manual-proof'
     other_admin_headers = {'X-Dev-User':'998'}
     assert client.post(f'/api/v1/requests/payouts/{payout_id}/proof', headers=other_admin_headers,
                        files={'screenshot':('proof.png',io.BytesIO(proof_png),'image/png')}).status_code == 409
