@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import time
+from contextlib import contextmanager
 from urllib.parse import urlencode
 import sys
 from pathlib import Path
@@ -276,6 +277,32 @@ def test_member_scope_and_request_creation(tmp_path, monkeypatch):
     assert manual_paid.json()['tx_hash'] is None
     assert client.get(f'/api/v1/requests/payouts/{payout_id}/proof', headers=member_headers).content == proof_png
     assert client.get('/api/v1/requests/payouts', headers=admin_headers).json()[0]['has_screenshot'] is True
+
+    # A failed DB commit must not leave a private proof file without a DB reference.
+    second_payout = client.post('/api/v1/requests/payouts', headers=member_headers, json={
+        'group_id': -100123, 'wallet_address': tron_address(102), 'amount': '3.5', 'purpose': 'Cleanup regression'
+    })
+    second_id = second_payout.json()['id']
+    assert client.post(f'/api/v1/requests/payouts/{second_id}/status', headers=admin_headers,
+                       json={'status':'awaiting_confirmation'}).status_code == 200
+    original_write_connect = module.write_connect
+    @contextmanager
+    def fail_write_connect():
+        raise RuntimeError('simulated database failure')
+        yield
+    module.write_connect = fail_write_connect
+    try:
+        try:
+            client.post(f'/api/v1/requests/payouts/{second_id}/proof', headers=admin_headers,
+                        files={'screenshot':('orphan.png',io.BytesIO(proof_png),'image/png')})
+        except RuntimeError:
+            pass
+        else:
+            assert False, 'Expected simulated database failure'
+    finally:
+        module.write_connect = original_write_connect
+    assert not (module.PAYOUT_PROOFS_DIR / f'{second_id}.png').exists()
+
     expense = client.post('/api/v1/requests/expenses', headers=member_headers, data={
         'group_id': '-100123', 'amount': '1.25', 'note': 'Member expense'
     })
