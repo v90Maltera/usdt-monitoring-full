@@ -29,6 +29,22 @@ def online_backup(source: Path, destination: Path) -> None:
         destination.chmod(0o600)
 
 
+def validate_existing_database(source: Path) -> None:
+    con = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=10)
+    try:
+        integrity = con.execute("PRAGMA integrity_check").fetchone()[0]
+        tables = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    finally:
+        con.close()
+    if integrity != "ok":
+        raise RuntimeError(f"Source database integrity check failed: {integrity}")
+    # The original monitor database always has wallets and transactions.
+    # Refuse to turn an empty/new SQLite file into a fresh application database.
+    required = {"wallets", "transactions"}
+    if not required.issubset(tables):
+        raise RuntimeError(f"Not an existing monitoring database; missing core tables: {sorted(required - tables)}")
+
+
 def apply_bot_init_db(source: Path) -> None:
     bot_source = ROOT / "bot" / "botTTT_ux_update.py"
     tree = ast.parse(bot_source.read_text(encoding="utf-8"), filename=str(bot_source))
@@ -54,6 +70,7 @@ def main() -> int:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
     backup = source.with_name(f"{source.stem}.before-migration-{stamp}{source.suffix}")
     try:
+        validate_existing_database(source)
         online_backup(source, backup)
         apply_bot_init_db(source)
         result = subprocess.run(
