@@ -17,4 +17,12 @@ assert.equal(fmt('123.4'), '123,40');
 assert.equal(fmt('1.230000'), '1,23');
 assert.equal(fmt('-0.000001'), '-0,000001');
 
+const txDateStart = source.indexOf('const txDate = v =>');
+const txDateEnd = source.indexOf('\\n  const statusName =', txDateStart);
+assert.notEqual(txDateStart, -1, 'TRON transaction date formatter must exist');
+assert.notEqual(txDateEnd, -1, 'TRON transaction date formatter must end before status formatter');
+const txDateSource = source.slice(txDateStart, txDateEnd).replace(/^const txDate = /, '').replace(/;\\s*$/, '');
+const txDate = vm.runInNewContext('(' + txDateSource + ')');
+assert.match(txDate(1700000000000), /2023/, 'TRON milliseconds must not be treated as seconds');
+
 process.stdout.write('USDT frontend formatter: 5 assertions passed\n');
