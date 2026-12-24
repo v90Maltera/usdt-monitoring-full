@@ -95,6 +95,18 @@ def main() -> int:
                     "Run deploy/migrate_database.py on a COPY of the SQLite DB first."
                 )
 
+        for table in ("expense_requests", "payout_requests"):
+            if "screenshot_file_id" in source_columns(source, table):
+                local_refs = source.execute(
+                    f'SELECT COUNT(*) FROM "{table}" WHERE screenshot_file_id LIKE ?',
+                    ("local:%",),
+                ).fetchone()[0]
+                if local_refs:
+                    raise RuntimeError(
+                        f"{table} still contains {local_refs} local screenshot/proof references. "
+                        "Run deploy/serverless/migrate_local_proofs_to_telegram.py on this SQLite COPY first."
+                    )
+
         duplicate = source.execute(
             "SELECT event_key, COUNT(*) AS n FROM transactions GROUP BY event_key HAVING COUNT(*) > 1 LIMIT 1"
         ).fetchone()
