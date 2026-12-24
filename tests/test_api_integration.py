@@ -67,6 +67,7 @@ def load_app(monkeypatch, db_path: Path):
     spec.loader.exec_module(module)
     module.APP_DIR = db_path.parent
     module.RECEIPTS_DIR = db_path.parent / 'private_uploads' / 'expense_receipts'
+    module.PAYOUT_PROOFS_DIR = db_path.parent / 'private_uploads' / 'payout_proofs'
     module.telegram_group_member = lambda chat_id, user_id: True
     return module
 
