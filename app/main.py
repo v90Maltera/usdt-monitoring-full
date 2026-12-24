@@ -293,7 +293,8 @@ def database_audit(_: dict = Depends(admin)):
             cols = [dict(c) for c in con.execute(f'PRAGMA table_info("{name}")')]
             indexes = [dict(i) for i in con.execute(f'PRAGMA index_list("{name}")')]
             tables[name] = {'count': count_table(con, name), 'columns': cols, 'indexes': indexes}
-        return {'database': DB_PATH.name, 'integrity_check': con.execute('PRAGMA integrity_check').fetchone()[0], 'tables': tables}
+        integrity = 'managed-by-postgres' if DATABASE_URL else con.execute('PRAGMA integrity_check').fetchone()[0]
+        return {'database': 'supabase-postgres' if DATABASE_URL else DB_PATH.name, 'integrity_check': integrity, 'tables': tables}
 
 @app.get('/api/v1/overview')
 def overview(_: dict = Depends(admin)):
