@@ -577,7 +577,10 @@ def upload_payout_proof(
         row=con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone()
         if not row: raise HTTPException(404,'Payout request not found')
         if row['status']!='awaiting_confirmation': raise HTTPException(409,'Start payment confirmation before uploading proof')
-        if row['confirmation_admin_id'] not in (None,int(user['id'])): raise HTTPException(409,'Another administrator is confirming this payout')
+        if row['confirmation_admin_id'] is None:
+            raise HTTPException(409,'An administrator must start confirmation before uploading proof')
+        if int(row['confirmation_admin_id']) != int(user['id']):
+            raise HTTPException(409,'Only the administrator who started confirmation can upload proof')
     PAYOUT_PROOFS_DIR.mkdir(parents=True,exist_ok=True)
     final_path=PAYOUT_PROOFS_DIR/f'{request_id}{suffix}'
     temp_path=PAYOUT_PROOFS_DIR/f'{request_id}{suffix}.tmp'
@@ -589,15 +592,19 @@ def upload_payout_proof(
         except OSError: pass
         raise HTTPException(507,'Could not securely store payout proof') from exc
     now=int(time.time())
-    with write_connect() as con:
-        current=con.execute('SELECT status,confirmation_admin_id FROM payout_requests WHERE id=?',(request_id,)).fetchone()
-        if not current or current['status']!='awaiting_confirmation' or current['confirmation_admin_id'] not in (None,int(user['id'])):
-            try: final_path.unlink(missing_ok=True)
-            except OSError: pass
-            raise HTTPException(409,'Payout state changed while uploading proof')
-        con.execute("UPDATE payout_requests SET status='paid',paid_at=?,screenshot_file_id=?,tx_hash=NULL,admin_id=?,confirmation_admin_id=? WHERE id=?",
-                    (now,f'local:{final_path.name}',int(user['id']),int(user['id']),request_id))
-        result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
+    try:
+        with write_connect() as con:
+            current=con.execute('SELECT status,confirmation_admin_id FROM payout_requests WHERE id=?',(request_id,)).fetchone()
+            if not current or current['status']!='awaiting_confirmation' or current['confirmation_admin_id'] is None or int(current['confirmation_admin_id']) != int(user['id']):
+                raise HTTPException(409,'Payout state changed or confirmation belongs to another administrator')
+            con.execute("UPDATE payout_requests SET status='paid',paid_at=?,screenshot_file_id=?,tx_hash=NULL,admin_id=?,confirmation_admin_id=? WHERE id=?",
+                        (now,f'local:{final_path.name}',int(user['id']),int(user['id']),request_id))
+            result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
+    except Exception:
+        # A file without a committed DB reference is an orphan; do not leave it behind.
+        try: final_path.unlink(missing_ok=True)
+        except OSError: pass
+        raise
     message=(f"✅ <b>ВЫПЛАТА ОТМЕЧЕНА ПО РУЧНОМУ ПОДТВЕРЖДЕНИЮ · #{request_id}</b>\n\n"
              f"💰 Сумма: <b>{html_escape(str(result['amount']))} USDT</b>\n"
              f"👛 Получатель: <code>{html_escape(str(result['wallet_address']))}</code>\n"
