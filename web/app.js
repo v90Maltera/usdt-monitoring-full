@@ -24,8 +24,10 @@
   const isAdmin = () => state.user?.role === 'admin';
   const toast = msg => { const el=$('#toast'); el.textContent=msg; el.classList.add('show'); setTimeout(()=>el.classList.remove('show'),2600); };
   async function compressImageForServerless(file, maxBytes=3_800_000) {
-    if (!file || !file.size || file.size <= maxBytes) return file;
+    if (!file || !file.size) return file;
+    if (file.size > 8*1024*1024) throw new Error('Размер изображения не должен превышать 8 МБ.');
     if (!file.type || !file.type.startsWith('image/')) throw new Error('Можно загрузить только изображение.');
+    if (file.size <= maxBytes && ['image/jpeg','image/png','image/webp'].includes(file.type)) return file;
     if (typeof createImageBitmap !== 'function') throw new Error('Изображение больше лимита Vercel. Выбери файл до 3,8 МБ.');
     const bitmap = await createImageBitmap(file);
     let scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
