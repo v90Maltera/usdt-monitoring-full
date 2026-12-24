@@ -122,7 +122,7 @@ sudo bash deploy/ubuntu-install.sh
 3. Сделай online-backup старой БД в новое расположение, не удаляя оригинал:
 
 ```bash
-python3 deploy/copy_database.py /root/bot/majestic_usdt.sqlite3 /opt/usdt-monitoring/data/majestic_usdt.sqlite3
+sudo python3 /opt/usdt-monitoring/deploy/copy_database.py /root/bot/majestic_usdt.sqlite3 /opt/usdt-monitoring/data/majestic_usdt.sqlite3
 chown -R usdtmonitor:usdtmonitor /opt/usdt-monitoring/data
 chmod 600 /opt/usdt-monitoring/data/majestic_usdt.sqlite3
 ```
@@ -132,8 +132,8 @@ chmod 600 /opt/usdt-monitoring/data/majestic_usdt.sqlite3
 
 ```bash
 sudo nano /opt/usdt-monitoring/.env
-sudo -u usdtmonitor /opt/usdt-monitoring/.venv/bin/python deploy/migrate_database.py --db /opt/usdt-monitoring/data/majestic_usdt.sqlite3
-sudo -u usdtmonitor /opt/usdt-monitoring/.venv/bin/python deploy/preflight.py --db /opt/usdt-monitoring/data/majestic_usdt.sqlite3
+sudo -u usdtmonitor /opt/usdt-monitoring/.venv/bin/python /opt/usdt-monitoring/deploy/migrate_database.py --db /opt/usdt-monitoring/data/majestic_usdt.sqlite3
+sudo -u usdtmonitor /opt/usdt-monitoring/.venv/bin/python /opt/usdt-monitoring/deploy/preflight.py --db /opt/usdt-monitoring/data/majestic_usdt.sqlite3
 sudo systemctl start usdt-monitoring-bot
 sudo systemctl start usdt-monitoring-api
 sudo systemctl status usdt-monitoring-api usdt-monitoring-bot
