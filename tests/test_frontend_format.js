@@ -8,7 +8,7 @@ const end = source.indexOf('\n  const date =', start);
 assert.notEqual(start, -1, 'USDT formatter must exist');
 assert.notEqual(end, -1, 'USDT formatter must end before date formatter');
 
-const formatterSource = source.slice(start, end).replace(/^const fmt = v => /, '');
+const formatterSource = source.slice(start, end).replace(/^const fmt = /, '').replace(/;\\s*$/, '');
 const fmt = vm.runInNewContext('(' + formatterSource + ')');
 
 assert.equal(fmt('0.000001'), '0,000001');
