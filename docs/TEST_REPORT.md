@@ -19,6 +19,7 @@
 
 ```powershell
 python deploy\copy_database.py "C:\path\to\majestic_usdt.sqlite3" ".\data\majestic_usdt.preflight.sqlite3"
+python deploy\migrate_database.py --db ".\data\majestic_usdt.preflight.sqlite3"
 python deploy\preflight.py --db ".\data\majestic_usdt.preflight.sqlite3"
 ```
 
