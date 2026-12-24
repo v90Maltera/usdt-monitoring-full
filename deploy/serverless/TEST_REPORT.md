@@ -1,7 +1,7 @@
 # Serverless migration test report
 
-Latest checked CI commit: `e6f7ef72d622960d2b4cb909351ce21f4b102e0a`
-GitHub Actions run: `51684685703` (run #258)
+Latest checked CI commit: `24820f5149940eeb2f4f0605d881495b95d78930`
+GitHub Actions run: `51685005474` (run #265)
 Result: **success**
 
 ## Automated checks
