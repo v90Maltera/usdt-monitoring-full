@@ -1262,7 +1262,7 @@ async def scheduled_tron_monitor(request: Request):
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     try:
         locked = bool(lock_connection.execute(
-            "SELECT pg_try_advisory_lock(771923640521)"
+            "SELECT pg_try_advisory_xact_lock(771923640521)"
         ).fetchone()[0])
         if not locked:
             return {"status": "skipped", "reason": "another monitor cycle is running"}
