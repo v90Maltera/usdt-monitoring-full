@@ -27,7 +27,7 @@ Source of truth: `bot/botTTT_ux_update.py` in this repository. This is an implem
 | Payout request flow / `/request` | Member payout form, admin request queue | Present |
 | Payout cancel / start payment / TXID confirmation | Admin payout state machine and confirmed USDT TRC20 TXID validation | Present |
 | Payout screenshot confirmation | Admin uploads private screenshot after starting confirmation; it is published into the Telegram group and remains available to requester/admin in Mini App; marked as manual proof, separate from on-chain TXID verification | Restored |
-| Admin payout history and balance shortcuts | Admin transactions, wallets and reports screens | Review navigation parity |
+| Admin payout history and balance shortcuts | Paginated payout queue, wallet balance refresh and reports screens | Present |
 | `/cancel` | Explicit cancellation navigation on member request forms; modal forms provide close/cancel controls | Present |
 
 ## Cross-cutting requirements
@@ -44,7 +44,7 @@ Source of truth: `bot/botTTT_ux_update.py` in this repository. This is an implem
 
 ## Remaining work
 
-1. Finish regression coverage for the member-side group screens and test live Telegram membership / TRONGrid refresh behavior.
+1. Finish regression coverage for all role/access boundaries and run live Telegram membership / TRONGrid smoke tests.
 2. Review in-app help and cancellation UX against the original bot.
 3. Expand regression tests for every original bot operation and access boundary.
 4. Validate the real legacy SQLite database on a copy before production migration or deployment.
