@@ -139,12 +139,8 @@ def main() -> int:
                     sql.SQL(", ").join(map(sql.Identifier, columns)),
                     sql.SQL(", ").join(sql.Placeholder() for _ in columns),
                 )
-                source_rows = source.execute(
-                    sql.SQL("SELECT {} FROM {}").format(
-                        sql.SQL(", ").join(sql.Identifier(name) for name in columns),
-                        sql.Identifier(table),
-                    ).as_string(source) if False else f'SELECT {", ".join(chr(34)+name+chr(34) for name in columns)} FROM "{table}"'
-                )
+                quoted_columns = ", ".join('"' + name.replace('"', '""') + '"' for name in columns)
+                source_rows = source.execute(f'SELECT {quoted_columns} FROM "{table}"')
                 batch = []
                 copied_count = 0
                 while True:
