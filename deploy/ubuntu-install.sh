@@ -3,6 +3,10 @@ set -euo pipefail
 
 APP_DIR="/opt/usdt-monitoring"
 SERVICE_USER="${SERVICE_USER:-usdtmonitor}"
+if [[ ! "$SERVICE_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
+  echo "Invalid SERVICE_USER: $SERVICE_USER" >&2
+  exit 1
+fi
 
 if [[ $EUID -ne 0 ]]; then
   echo "Run as root: sudo bash deploy/ubuntu-install.sh" >&2
@@ -27,8 +31,11 @@ runuser -u "$SERVICE_USER" -- python3 -m venv "$APP_DIR/.venv"
 runuser -u "$SERVICE_USER" -- "$APP_DIR/.venv/bin/pip" install --upgrade pip
 runuser -u "$SERVICE_USER" -- "$APP_DIR/.venv/bin/pip" install -r "$APP_DIR/requirements.txt" -r "$APP_DIR/bot/requirements.txt"
 
-install -m 644 "$APP_DIR/deploy/systemd/usdt-monitoring-api.service" /etc/systemd/system/
-install -m 644 "$APP_DIR/deploy/systemd/usdt-monitoring-bot.service" /etc/systemd/system/
+for unit in usdt-monitoring-api usdt-monitoring-bot; do
+  sed -E "s/^User=usdtmonitor$/User=$SERVICE_USER/; s/^Group=usdtmonitor$/Group=$SERVICE_USER/" \
+    "$APP_DIR/deploy/systemd/$unit.service" > "/etc/systemd/system/$unit.service"
+  chmod 644 "/etc/systemd/system/$unit.service"
+done
 systemctl daemon-reload
 systemctl enable usdt-monitoring-api.service usdt-monitoring-bot.service
 
