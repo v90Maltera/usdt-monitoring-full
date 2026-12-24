@@ -44,11 +44,10 @@ Source of truth: `bot/botTTT_ux_update.py` in this repository. This is an implem
 
 ## Remaining work
 
-1. Finish regression coverage for all role/access boundaries and run live Telegram membership / TRONGrid smoke tests.
-2. Review in-app help and cancellation UX against the original bot.
-3. Expand regression tests for every original bot operation and access boundary.
-4. Validate the real legacy SQLite database on a copy before production migration or deployment.
-
+1. Run end-to-end smoke tests in a real Telegram Mini App for both admin and member accounts.
+2. Verify real Telegram `getChatMember`, admin notifications, group photo publication and TRONGrid refresh/confirmed-TXID checks using deployment credentials.
+3. Validate the production `majestic_usdt.sqlite3` on a separate copy. The production database is not stored in this repository; current automated tests build a temporary database from the original bot's schema.
+4. Expand regression coverage for remaining edge cases and failure/retry paths.
 ## Changes in this branch
 
 - Member request history exposes the requester's own stored expense receipt.
