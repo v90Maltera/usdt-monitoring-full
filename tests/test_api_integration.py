@@ -238,6 +238,17 @@ def test_member_scope_and_request_creation(tmp_path, monkeypatch):
     module.telegram_group_member = lambda chat_id, user_id: chat_id == -100123 and user_id == 1001
     assert client.get('/api/v1/member/group-data?group_id=-100123', headers=other_headers).status_code == 403
     assert client.get('/api/v1/member/groups', headers=other_headers).json() == []
+    assert client.get('/api/v1/member/group-data?group_id=-100123&wallet_id=999', headers=member_headers).status_code == 404
+    assert client.get('/api/v1/member/group-expense-requests?group_id=-100123', headers=member_headers).json()['total'] == 0
+    assert client.get('/api/v1/member/group-expense-requests?group_id=-100123', headers=other_headers).status_code == 403
+    class FakeBalanceResponse:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def read(self): return json.dumps({'result':{'result':True},'constant_result':['989680']}).encode()
+    monkeypatch.setattr(module.urllib.request,'urlopen',lambda *args,**kwargs:FakeBalanceResponse())
+    refreshed = client.post('/api/v1/member/wallets/1/refresh', headers=member_headers)
+    assert refreshed.status_code == 200 and refreshed.json()['balance'] == '10'
+    assert client.post('/api/v1/member/wallets/1/refresh', headers=other_headers).status_code == 403
 
     payout = client.post('/api/v1/requests/payouts', headers=member_headers, json={
         'group_id': -100123, 'wallet_address': tron_address(101), 'amount': '2.5', 'purpose': 'Member request'
