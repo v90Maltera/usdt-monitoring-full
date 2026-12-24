@@ -8,7 +8,7 @@
 - `app/main.py` — API и раздача Mini App с того же origin.
 - `bot/botTTT_ux_update.py` — копия исходного бота с регистрацией групп через `my_chat_member` и `/registergroup`.
 - `backups/` — автоматические SQLite online backups перед API-записями.
-- `private_uploads/expense_receipts/` — приватное хранилище скриншотов расходов; доступ только администратору или автору заявки.
+- `private_uploads/expense_receipts/` и `private_uploads/payout_proofs/` — приватные скриншоты расходов и ручных подтверждений выплат; доступ ограничен администратором и соответствующим автором заявки.
 - `deploy/` — systemd units, Caddy reverse proxy и безопасное копирование SQLite.
 - `docs/` — настройка Telegram Mini App и запуск.
 
