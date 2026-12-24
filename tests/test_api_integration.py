@@ -355,7 +355,7 @@ def test_expense_reports_export_and_safe_delete(tmp_path, monkeypatch):
     admin_headers = {'X-Dev-User': '999'}
 
     created = client.post('/api/v1/admin/expenses', headers=admin_headers, json={
-        'wallet_id': 1, 'amount': '3.75', 'note': 'Report test'
+        'wallet_id': 1, 'amount': '3.75', 'note': '=1+1'
     })
     assert created.status_code == 201
     expense_id = created.json()['id']
@@ -375,7 +375,7 @@ def test_expense_reports_export_and_safe_delete(tmp_path, monkeypatch):
     export = client.get('/api/v1/expenses/export?period=all', headers=admin_headers)
     assert export.status_code == 200
     assert export.headers['content-type'].startswith('text/csv')
-    assert 'Report test' in export.text
+    assert "'=1+1" in export.text
 
     member = client.get('/api/v1/expenses/report?period=all', headers={'X-Dev-User':'1000'})
     assert member.status_code == 403
