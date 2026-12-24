@@ -302,6 +302,9 @@ def test_expense_reports_export_and_safe_delete(tmp_path, monkeypatch):
     assert report.json()['by_wallet'][0]['name'] == 'Existing wallet'
     filtered = client.get('/api/v1/expenses?group_id=-100123&wallet_id=1&period=all', headers=admin_headers)
     assert filtered.status_code == 200 and len(filtered.json()) == 1
+    assert client.get('/api/v1/expenses/count?group_id=-100123&wallet_id=1&period=all', headers=admin_headers).json()['total'] == 1
+    assert client.get('/api/v1/expenses/count?wallet_id=999&period=all', headers=admin_headers).json()['total'] == 0
+    assert client.get('/api/v1/expenses/count?period=all', headers={'X-Dev-User':'1000'}).status_code == 403
     assert client.get('/api/v1/expenses?wallet_id=999&period=all', headers=admin_headers).json() == []
 
     export = client.get('/api/v1/expenses/export?period=all', headers=admin_headers)
