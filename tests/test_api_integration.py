@@ -444,6 +444,9 @@ def test_backup_first_sqlite_migration_without_starting_bot(tmp_path):
 
     db_path = tmp_path / 'majestic_usdt.sqlite3'
     make_database(db_path)
+    # Simulate a pre-existing table missing a column added by a newer bot version.
+    with sqlite3.connect(db_path) as legacy:
+        legacy.execute('ALTER TABLE expense_requests DROP COLUMN admin_message_ids')
     result = subprocess.run(
         [sys.executable, str(ROOT / 'deploy' / 'migrate_database.py'), '--db', str(db_path)],
         check=True, capture_output=True, text=True,
@@ -454,6 +457,8 @@ def test_backup_first_sqlite_migration_without_starting_bot(tmp_path):
     backup = Path(report['migration_backup'])
     assert backup.is_file()
     with sqlite3.connect(db_path) as migrated, sqlite3.connect(backup) as saved:
+        expense_columns = {row[1] for row in migrated.execute('PRAGMA table_info(expense_requests)')}
+        assert 'admin_message_ids' in expense_columns
         assert migrated.execute('SELECT COUNT(*) FROM wallets').fetchone()[0] == 1
         assert saved.execute('SELECT COUNT(*) FROM wallets').fetchone()[0] == 1
         assert migrated.execute('SELECT COUNT(*) FROM transactions').fetchone()[0] == 1
