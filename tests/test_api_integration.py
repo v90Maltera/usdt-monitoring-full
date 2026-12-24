@@ -446,6 +446,10 @@ def test_backup_first_sqlite_migration_without_starting_bot(tmp_path):
     make_database(db_path)
     # Simulate a pre-existing table missing columns added by newer bot versions.
     with sqlite3.connect(db_path) as legacy:
+        legacy.execute(
+            "INSERT INTO expense_requests(group_id,requester_id,requester_name,amount,note,status,created_at) "
+            "VALUES(-100123,1001,'Legacy member','1.5','Keep this request','pending',123)"
+        )
         for column in ('admin_message_ids', 'screenshot_file_id', 'wallet_id'):
             legacy.execute(f'ALTER TABLE expense_requests DROP COLUMN {column}')
     result = subprocess.run(
@@ -459,7 +463,9 @@ def test_backup_first_sqlite_migration_without_starting_bot(tmp_path):
     assert backup.is_file()
     with sqlite3.connect(db_path) as migrated, sqlite3.connect(backup) as saved:
         expense_columns = {row[1] for row in migrated.execute('PRAGMA table_info(expense_requests)')}
-        assert 'admin_message_ids' in expense_columns
+        assert {'admin_message_ids','screenshot_file_id','wallet_id'} <= expense_columns
+        legacy_request = migrated.execute('SELECT requester_id,amount,note FROM expense_requests').fetchone()
+        assert tuple(legacy_request) == (1001,'1.5','Keep this request')
         assert migrated.execute('SELECT COUNT(*) FROM wallets').fetchone()[0] == 1
         assert saved.execute('SELECT COUNT(*) FROM wallets').fetchone()[0] == 1
         assert migrated.execute('SELECT COUNT(*) FROM transactions').fetchone()[0] == 1
