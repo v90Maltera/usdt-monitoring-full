@@ -109,7 +109,6 @@ def test_full_api_flow(tmp_path, monkeypatch):
     assert client.get('/api/v1/transactions/count', headers={'X-Dev-User':'1000'}).status_code == 403
 
     module.telegram_send_message = lambda chat_id, message: 123
-    module.telegram_send_photo = lambda chat_id, caption, image_bytes, filename, content_type: (124, 'telegram-file-id')
     module.telegram_pin_message = lambda chat_id, message_id: None
     pinned = client.post('/api/v1/admin/wallets/1/pin', headers=admin_headers)
     assert pinned.status_code == 200 and pinned.json()['pinned'] is True
@@ -260,6 +259,7 @@ def test_member_scope_and_request_creation(tmp_path, monkeypatch):
     assert client.get('/api/v1/requests/payouts/count', headers={'X-Dev-User':'999'}).json()['total'] == 1
     assert client.get('/api/v1/requests/expenses/count', headers={'X-Dev-User':'999'}).json()['total'] == 0
     module.telegram_send_message = lambda chat_id, message: 123
+    module.telegram_send_photo = lambda chat_id, caption, image_bytes, filename, content_type: (124, 'telegram-file-id')
     admin_headers = {'X-Dev-User':'999'}
     payout_id = payout.json()['id']
     assert client.post(f'/api/v1/requests/payouts/{payout_id}/status', headers=admin_headers, json={'status':'awaiting_confirmation'}).status_code == 200
