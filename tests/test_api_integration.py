@@ -269,6 +269,12 @@ def test_member_scope_and_request_creation(tmp_path, monkeypatch):
         'group_id': '-100123', 'amount': '1.25', 'note': 'Member expense'
     })
     assert expense.status_code == 201 and expense.json()['requester_id'] == 1001
+    group_requests = client.get('/api/v1/member/group-expense-requests?group_id=-100123&limit=1&offset=0', headers=member_headers)
+    assert group_requests.status_code == 200 and group_requests.json()['total'] == 1
+    assert group_requests.json()['items'][0]['note'] == 'Member expense'
+    group_data = client.get('/api/v1/member/group-data?group_id=-100123&transactions_limit=1&expenses_limit=1', headers=member_headers)
+    assert group_data.status_code == 200 and group_data.json()['transaction_total'] == 1
+    assert group_data.json()['expense_total'] == 0
 
     own = client.get('/api/v1/member/requests', headers=member_headers).json()
     other = client.get('/api/v1/member/requests', headers=other_headers).json()
