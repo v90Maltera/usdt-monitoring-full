@@ -105,6 +105,8 @@ def test_full_api_flow(tmp_path, monkeypatch):
     assert len(client.get('/api/v1/transactions', headers=admin_headers).json()) == 1
     assert len(client.get('/api/v1/transactions?wallet_id=1&group_id=-100123', headers=admin_headers).json()) == 1
     assert client.get('/api/v1/transactions?wallet_id=999', headers=admin_headers).json() == []
+    assert client.get('/api/v1/transactions/count?group_id=-100123', headers=admin_headers).json()['total'] == 1
+    assert client.get('/api/v1/transactions/count', headers={'X-Dev-User':'1000'}).status_code == 403
 
     module.telegram_send_message = lambda chat_id, message: 123
     module.telegram_pin_message = lambda chat_id, message_id: None
@@ -254,6 +256,8 @@ def test_member_scope_and_request_creation(tmp_path, monkeypatch):
         'group_id': -100123, 'wallet_address': tron_address(101), 'amount': '2.5', 'purpose': 'Member request'
     })
     assert payout.status_code == 201 and payout.json()['requester_id'] == 1001
+    assert client.get('/api/v1/requests/payouts/count', headers={'X-Dev-User':'999'}).json()['total'] == 1
+    assert client.get('/api/v1/requests/expenses/count', headers={'X-Dev-User':'999'}).json()['total'] == 0
     module.telegram_send_message = lambda chat_id, message: 123
     admin_headers = {'X-Dev-User':'999'}
     payout_id = payout.json()['id']
