@@ -148,6 +148,9 @@ class PostgresCompatConnection:
             sql_text, flags=re.I,
         )
         sql_text = re.sub(r"^BEGIN\s+IMMEDIATE\s*;?$", "BEGIN", sql_text, flags=re.I)
+        if re.match(r"CREATE\s+TABLE\b", sql_text, re.I):
+            # SQLite INTEGER columns map to BIGINT in the Supabase schema.
+            sql_text = re.sub(r"\bINTEGER\b", "BIGINT", sql_text, flags=re.I)
 
         if re.match(r"INSERT\s+OR\s+REPLACE\s+INTO\s+wallet_monitor_state\b", sql_text, re.I):
             sql_text = re.sub(
