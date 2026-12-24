@@ -1099,7 +1099,7 @@ def my_requests(limit: int = Query(50,ge=1,le=200), user: dict = Depends(current
             if key=='expenses':
                 for item in out[key]: item['has_screenshot']=bool(item.get('screenshot_file_id') or local_receipt_for(int(item['id'])))
             elif key=='payouts':
-                for item in out[key]: item['has_screenshot']=bool(item.get('screenshot_file_id') or local_payout_proof_for(int(item['id'])))
+                for item in out[key]: item['has_screenshot']=bool(item.get('screenshot_file_id') or local_payout_proof_for(int(item['id']),item.get('screenshot_file_id')))
         return out
 
 # Serve the Telegram Mini App from the same origin as the API.
