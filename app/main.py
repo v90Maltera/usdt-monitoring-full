@@ -396,6 +396,15 @@ def get_transactions(limit:int=Query(50,ge=1,le=200), offset:int=Query(0,ge=0), 
     sql+=' ORDER BY t.block_timestamp DESC,t.id DESC LIMIT ? OFFSET ?'; params.extend([limit,offset])
     return rows(sql,tuple(params))
 
+@app.get('/api/v1/transactions/count')
+def count_transactions(wallet_id:int|None=None,group_id:int|None=None,_:dict=Depends(admin)):
+    sql='SELECT COUNT(*) FROM transactions t LEFT JOIN wallets w ON w.id=t.wallet_id'; where=[]; params=[]
+    if wallet_id is not None: where.append('t.wallet_id=?'); params.append(wallet_id)
+    if group_id is not None: where.append('w.group_id=?'); params.append(group_id)
+    if where: sql+=' WHERE '+' AND '.join(where)
+    with connect() as con: total=con.execute(sql,tuple(params)).fetchone()[0]
+    return {'total':int(total)}
+
 @app.get('/api/v1/expenses')
 def get_expenses(
     limit:int=Query(100,ge=1,le=500), offset:int=Query(0,ge=0),
@@ -504,6 +513,20 @@ def local_payout_proof_for(request_id: int) -> Path | None:
         candidate = PAYOUT_PROOFS_DIR / f'{request_id}{suffix}'
         if candidate.is_file(): return candidate
     return None
+
+@app.get('/api/v1/requests/payouts/count')
+def count_payout_requests(status:str|None=None,_:dict=Depends(admin)):
+    sql='SELECT COUNT(*) FROM payout_requests'; params=[]
+    if status: sql+=' WHERE status=?'; params.append(status)
+    with connect() as con: total=con.execute(sql,tuple(params)).fetchone()[0]
+    return {'total':int(total)}
+
+@app.get('/api/v1/requests/expenses/count')
+def count_expense_requests(status:str|None=None,_:dict=Depends(admin)):
+    sql='SELECT COUNT(*) FROM expense_requests'; params=[]
+    if status: sql+=' WHERE status=?'; params.append(status)
+    with connect() as con: total=con.execute(sql,tuple(params)).fetchone()[0]
+    return {'total':int(total)}
 
 @app.get('/api/v1/requests/payouts/{request_id}/proof')
 def get_payout_proof(request_id: int, user: dict = Depends(current_user)):
