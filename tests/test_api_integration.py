@@ -58,7 +58,7 @@ def make_database(path: Path):
 def load_app(monkeypatch, db_path: Path):
     monkeypatch.setenv('DB_PATH', str(db_path))
     monkeypatch.setenv('BOT_TOKEN', '')
-    monkeypatch.setenv('ADMIN_IDS', '999')
+    monkeypatch.setenv('ADMIN_IDS', '999,998')
     monkeypatch.setenv('LOCAL_DEV_AUTH', 'true')
     monkeypatch.setenv('CORS_ORIGINS', 'http://127.0.0.1')
     spec = importlib.util.spec_from_file_location('usdt_monitoring_test_app', ROOT / 'app' / 'main.py')
