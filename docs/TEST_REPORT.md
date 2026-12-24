@@ -2,7 +2,7 @@
 
 ## Автоматические проверки в GitHub Actions
 
-Последний подтверждённый CI запуск: commit `c666a14432213977b126637b7763d71011cdff20` ([GitHub Actions](https://github.com/v90Maltera/usdt-monitoring-full/actions/runs/51681578076)).
+Последний подтверждённый CI запуск: commit `97772fd51ea40c7cca5f41f356b07aed9e9158c2` ([GitHub Actions](https://github.com/v90Maltera/usdt-monitoring-full/actions/runs/51682055211)).
 
 - Python compilation и `bash -n deploy/ubuntu-install.sh` — PASS.
 - `node --check web/app.js` — PASS.
