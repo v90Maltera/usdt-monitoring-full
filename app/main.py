@@ -1099,11 +1099,9 @@ def my_requests(limit: int = Query(50,ge=1,le=200), user: dict = Depends(current
             if key=='expenses':
                 for item in out[key]:
                     item['has_screenshot']=bool(item.get('screenshot_file_id') or local_receipt_for(int(item['id'])))
-                    if not user.get('is_admin'):
-                        allowed={'id','group_id','requester_name','amount','note','status','created_at','decided_at','expense_id','has_screenshot'}
-                        item={k:v for k,v in item.items() if k in allowed}
                 if not user.get('is_admin'):
-                    out[key]=[{k:v for k,v in dict(r).items() if k in {'id','group_id','requester_name','amount','note','status','created_at','decided_at','expense_id','has_screenshot'}} for r in out[key]]
+                    allowed={'id','group_id','requester_name','amount','note','status','created_at','decided_at','expense_id','has_screenshot'}
+                    out[key]=[{k:v for k,v in item.items() if k in allowed} for item in out[key]]
             elif key=='payouts':
                 for item in out[key]:
                     item['has_screenshot']=bool(item.get('screenshot_file_id') or local_payout_proof_for(int(item['id']),item.get('screenshot_file_id')))
