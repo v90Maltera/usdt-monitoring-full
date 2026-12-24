@@ -11,7 +11,6 @@ from collections.abc import Mapping
 from typing import Any, Iterable
 
 import psycopg
-from psycopg import errors
 from psycopg.rows import tuple_row
 
 
@@ -173,10 +172,10 @@ class PostgresCompatConnection:
         try:
             cur.execute(translated, tuple(params or ()))
             return CompatCursor(cur)
-        except errors.IntegrityError as exc:
+        except psycopg.IntegrityError as exc:
             cur.close()
             raise sqlite3.IntegrityError(str(exc)) from exc
-        except errors.Error as exc:
+        except psycopg.Error as exc:
             cur.close()
             raise sqlite3.Error(str(exc)) from exc
 
