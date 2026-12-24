@@ -58,4 +58,6 @@ Source of truth: `bot/botTTT_ux_update.py` in this repository. This is an implem
 - Admin transaction history and payout/expense request queues now use 50-row pages with server-side totals.
 - Added member group expense-request history, per-wallet balance refresh with membership enforcement, and role-specific in-app help plus form cancellation.
 - Legacy payout screenshot confirmation is restored: the private proof is stored, published to the Telegram group as a photo, and available to the requester/admin in Mini App; it is explicitly manual/unverified, separate from TXID verification.
+- Both manual-proof and TXID payout confirmation are restricted to the administrator who started that payout's confirmation; orphaned proof files are removed if the database update fails.
+- Admin expense and request queue pagination clamps back to the last valid page after records are removed or processed.
 - GitHub Actions CI checks Python compilation, frontend JavaScript syntax and pytest integration tests.
