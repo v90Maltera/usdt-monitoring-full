@@ -179,14 +179,21 @@ def main() -> int:
                     copied_count += len(batch)
                 copied[table] = copied_count
 
+            sequence_values: dict[str, int] = {}
             for table in IDENTITY_TABLES:
+                max_id = source.execute(f'SELECT COALESCE(MAX(id),0) FROM "{table}"').fetchone()[0]
+                try:
+                    saved_sequence = source.execute(
+                        "SELECT seq FROM sqlite_sequence WHERE name=?", (table,)
+                    ).fetchone()
+                    source_seq = int(saved_sequence[0]) if saved_sequence else 0
+                except sqlite3.OperationalError:
+                    source_seq = 0
+                next_value = max(int(max_id or 0), source_seq)
+                sequence_values[table] = next_value
                 target.execute(
-                    sql.SQL(
-                        "SELECT setval(pg_get_serial_sequence(%s, 'id'), "
-                        "GREATEST(COALESCE((SELECT MAX(id) FROM {}), 1), 1), "
-                        "EXISTS(SELECT 1 FROM {}))"
-                    ).format(sql.Identifier(table), sql.Identifier(table)),
-                    (f"public.{table}",),
+                    "SELECT setval(pg_get_serial_sequence(%s, 'id'), %s, %s)",
+                    (f"public.{table}", max(1, next_value), next_value > 0),
                 )
 
             for table, expected in copied.items():
@@ -201,6 +208,7 @@ def main() -> int:
             "source": str(source_path),
             "integrity_check": integrity,
             "copied_rows": copied,
+            "identity_sequence_values": sequence_values,
             "total_rows": sum(copied.values()),
             "source_unchanged": True,
         }, ensure_ascii=False, indent=2))
