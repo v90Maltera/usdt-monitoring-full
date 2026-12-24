@@ -1,6 +1,7 @@
 import asyncio
 import csv
 import io
+import json
 import logging
 import os
 import re
@@ -18,6 +19,7 @@ from aiogram.filters import Command, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.fsm.storage.base import BaseStorage, StorageKey
 from aiogram.types import (Message, CallbackQuery, ChatMemberUpdated, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup,
                            KeyboardButton, ReplyKeyboardRemove, BufferedInputFile, WebAppInfo)
 from dotenv import load_dotenv
@@ -36,6 +38,59 @@ ADDRESS_RE = re.compile(r"^T[1-9A-HJ-NP-Za-km-z]{33}$")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("majestic-usdt")
 
+
+
+class PostgresFSMStorage(BaseStorage):
+    """Persist aiogram FSM state in Supabase so serverless cold starts are safe."""
+
+    @staticmethod
+    def _key(key: StorageKey) -> str:
+        fields = (
+            getattr(key, "bot_id", 0), getattr(key, "chat_id", 0),
+            getattr(key, "user_id", 0), getattr(key, "thread_id", 0) or 0,
+            getattr(key, "business_connection_id", "") or "",
+            getattr(key, "destiny", "default") or "default",
+        )
+        return ":".join(str(value) for value in fields)
+
+    async def set_state(self, key: StorageKey, state=None) -> None:
+        value = state.state if hasattr(state, "state") else state
+        with db() as c:
+            c.execute(
+                """INSERT INTO bot_fsm_state(storage_key,state,data,updated_at)
+                   VALUES(?,?, '{}', ?) ON CONFLICT(storage_key)
+                   DO UPDATE SET state=excluded.state,updated_at=excluded.updated_at""",
+                (self._key(key), value, int(time.time())),
+            )
+
+    async def get_state(self, key: StorageKey):
+        with db() as c:
+            row = c.execute("SELECT state FROM bot_fsm_state WHERE storage_key=?", (self._key(key),)).fetchone()
+        return row["state"] if row else None
+
+    async def set_data(self, key: StorageKey, data: dict) -> None:
+        encoded = json.dumps(data or {}, ensure_ascii=False, separators=(",", ":"))
+        with db() as c:
+            c.execute(
+                """INSERT INTO bot_fsm_state(storage_key,state,data,updated_at)
+                   VALUES(?,NULL,?,?) ON CONFLICT(storage_key)
+                   DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at""",
+                (self._key(key), encoded, int(time.time())),
+            )
+
+    async def get_data(self, key: StorageKey) -> dict:
+        with db() as c:
+            row = c.execute("SELECT data FROM bot_fsm_state WHERE storage_key=?", (self._key(key),)).fetchone()
+        if not row:
+            return {}
+        try:
+            value = json.loads(row["data"] or "{}")
+            return value if isinstance(value, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+
+    async def close(self) -> None:
+        return None
 
 
 class ClientPayoutFlow(StatesGroup):
