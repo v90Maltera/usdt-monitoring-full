@@ -45,9 +45,19 @@ def main() -> int:
                 table: int(con.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0])
                 for table in sorted(set(REQUIRED_COLUMNS) & tables)
             }
+            unique_event_key = False
+            if "transactions" in tables:
+                for index in con.execute("PRAGMA index_list('transactions')"):
+                    if int(index[2]):
+                        index_name = str(index[1]).replace('"', '""')
+                        indexed_columns = [row[2] for row in con.execute(f'PRAGMA index_info("{index_name}")')]
+                        if indexed_columns == ["event_key"]:
+                            unique_event_key = True
+                            break
         finally:
             con.close()
-        ok = integrity == "ok" and not missing_tables and not missing_columns
+        missing_constraints = [] if unique_event_key else ["transactions.event_key must be unique"]
+        ok = integrity == "ok" and not missing_tables and not missing_columns and not missing_constraints
         report = {
             "status": "pass" if ok else "fail",
             "database": str(source),
@@ -55,6 +65,7 @@ def main() -> int:
             "integrity_check": integrity,
             "missing_tables": missing_tables,
             "missing_columns": missing_columns,
+            "missing_constraints": missing_constraints,
             "row_counts": counts,
         }
         print(json.dumps(report, ensure_ascii=False, indent=2))
