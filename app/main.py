@@ -601,10 +601,10 @@ def upload_payout_proof(
     message=(f"✅ <b>ВЫПЛАТА ОТМЕЧЕНА ПО РУЧНОМУ ПОДТВЕРЖДЕНИЮ · #{request_id}</b>\n\n"
              f"💰 Сумма: <b>{html_escape(str(result['amount']))} USDT</b>\n"
              f"👛 Получатель: <code>{html_escape(str(result['wallet_address']))}</code>\n"
-             f"📝 Назначение: {html_escape(str(result['purpose'] or '—'))}\\n"
+             f"📝 Назначение: {html_escape(str(result['purpose'] or '—'))}\n"
              "📸 Администратор приложил скриншот. Это ручное подтверждение, не проверка блокчейна.")
     try:
-        telegram_send_message(int(result['source_chat_id']),message)
+        telegram_send_photo(int(result['source_chat_id']),message,image_bytes,f'payout-proof-{request_id}{suffix}',content_type)
         result['group_notification_sent']=True
     except Exception:
         result['group_notification_sent']=False
