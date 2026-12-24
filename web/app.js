@@ -6,14 +6,14 @@
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const fmt = v => {
     const raw=String(v ?? '0').trim().replace(',','.');
-    if(!/^-?\\d+(?:\\.\\d+)?$/.test(raw)){
+    if(!/^-?\d+(?:\.\d+)?$/.test(raw)){
       const n=Number(v||0);
       return Number.isFinite(n)?n.toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:6}):'0,00';
     }
     const negative=raw.startsWith('-');
     const unsigned=negative?raw.slice(1):raw;
     const [whole,part='']=unsigned.split('.');
-    const grouped=whole.replace(/\\B(?=(\\d{3})+(?!\\d))/g,' ');
+    const grouped=whole.replace(/\B(?=(\d{3})+(?!\d))/g,' ');
     const fraction=part.slice(0,6).replace(/0+$/,'').padEnd(2,'0');
     return (negative?'-':'')+grouped+','+fraction;
   };
