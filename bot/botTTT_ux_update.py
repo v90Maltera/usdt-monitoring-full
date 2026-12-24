@@ -308,6 +308,12 @@ def init_db():
             data TEXT NOT NULL DEFAULT '{}',
             updated_at INTEGER NOT NULL
         )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS telegram_update_receipts (
+            update_id INTEGER PRIMARY KEY,
+            received_at INTEGER NOT NULL,
+            processed_at INTEGER,
+            status TEXT NOT NULL DEFAULT 'processing'
+        )""")
 
 def get_setting(key, default=None):
     with db() as c:
