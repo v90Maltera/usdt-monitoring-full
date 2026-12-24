@@ -30,5 +30,13 @@ Get-Content -LiteralPath '.env' | ForEach-Object {
 if (!$env:BOT_TOKEN -or $env:BOT_TOKEN -match 'REPLACE_WITH_REAL_TOKEN') { throw 'Заполни BOT_TOKEN в .env.' }
 if (!$env:ADMIN_IDS -or $env:ADMIN_IDS -notmatch '^\s*\d+(\s*,\s*\d+)*\s*$') { throw 'Укажи числовые Telegram ID в ADMIN_IDS.' }
 if (!(Test-Path $env:DB_PATH)) { throw "DB_PATH не найден: $env:DB_PATH" }
+& $Python deploy\preflight.py --db $env:DB_PATH
+if ($LASTEXITCODE -ne 0) {
+    Write-Host 'Схема БД требует миграции. Создаю резервную копию и применяю аддитивные изменения...' -ForegroundColor Yellow
+    & $Python deploy\migrate_database.py --db $env:DB_PATH
+    if ($LASTEXITCODE -ne 0) { throw 'Миграция БД не прошла. Бот не запущен; проверь backup и вывод ошибки.' }
+}
+& $Python deploy\preflight.py --db $env:DB_PATH
+if ($LASTEXITCODE -ne 0) { throw 'Preflight БД не прошёл после миграции. Бот не запущен.' }
 Write-Host 'ВНИМАНИЕ: сначала останови старый экземпляр бота, иначе TelegramConflictError.' -ForegroundColor Yellow
 & $Python bot\botTTT_ux_update.py
