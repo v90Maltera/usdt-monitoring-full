@@ -467,6 +467,11 @@ def test_read_only_database_uri_supports_paths_with_spaces(tmp_path, monkeypatch
     module = load_app(monkeypatch, db_path)
     client = TestClient(module.app, base_url='http://127.0.0.1')
     assert client.get('/health').json()['integrity_check'] == 'ok'
+    created = client.post('/api/v1/admin/expenses', headers={'X-Dev-User':'999'}, json={
+        'wallet_id': 1, 'amount': '1.25', 'note': 'Space path backup check'
+    })
+    assert created.status_code == 201
+    assert list((folder / 'backups').glob('majestic usdt_*.sqlite3'))
 
 def test_migration_refuses_empty_sqlite_database(tmp_path):
     import subprocess
