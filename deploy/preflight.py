@@ -18,6 +18,7 @@ REQUIRED_COLUMNS = {
     "bot_groups": {"chat_id", "title", "chat_type", "bot_status", "added_by", "updated_at"},
     "wallet_monitor_state": {"wallet_id", "last_txid"},
     "bot_fsm_state": {"storage_key", "state", "data", "updated_at"},
+    "telegram_update_receipts": {"update_id", "received_at", "processed_at", "status"},
 }
 
 
