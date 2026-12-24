@@ -1,5 +1,5 @@
 from __future__ import annotations
-import hashlib, hmac, json, os, sqlite3, time, urllib.request, urllib.parse
+import asyncio, hashlib, hmac, json, os, sqlite3, time, urllib.request, urllib.parse
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -1170,6 +1170,82 @@ def my_requests(limit: int = Query(50,ge=1,le=200), user: dict = Depends(current
                     allowed={'id','source_chat_id','source_chat_title','requester_name','wallet_address','amount','purpose','status','created_at','paid_at','tx_hash','has_screenshot'}
                     out[key]=[{k:v for k,v in item.items() if k in allowed} for item in out[key]]
         return out
+
+_serverless_dispatcher = None
+_serverless_init_lock = asyncio.Lock()
+
+
+async def _get_serverless_dispatcher():
+    global _serverless_dispatcher
+    if _serverless_dispatcher is not None:
+        return _serverless_dispatcher
+    async with _serverless_init_lock:
+        if _serverless_dispatcher is None:
+            if not DATABASE_URL:
+                raise HTTPException(503, "DATABASE_URL is required for Telegram webhook mode")
+            from bot.botTTT_ux_update import PostgresFSMStorage, build_dispatcher, init_db
+            init_db()
+            _serverless_dispatcher = build_dispatcher(storage=PostgresFSMStorage())
+    return _serverless_dispatcher
+
+
+@app.post("/telegram/webhook")
+async def telegram_webhook(request: Request):
+    secret = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not secret or not hmac.compare_digest(secret, supplied):
+        raise HTTPException(403, "Invalid Telegram webhook secret")
+    if not BOT_TOKEN:
+        raise HTTPException(503, "BOT_TOKEN is not configured")
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(400, "Invalid Telegram update JSON") from exc
+    from aiogram import Bot
+    from aiogram.client.default import DefaultBotProperties
+    from aiogram.enums import ParseMode
+    from aiogram.types import Update
+    dispatcher = await _get_serverless_dispatcher()
+    bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    try:
+        update = Update.model_validate(payload, context={"bot": bot})
+        await dispatcher.feed_update(bot, update)
+    finally:
+        await bot.session.close()
+    return {"ok": True}
+
+
+@app.post("/internal/tron-monitor")
+async def scheduled_tron_monitor(request: Request):
+    secret = os.getenv("TRON_MONITOR_SECRET", "").strip()
+    supplied = request.headers.get("X-Tron-Monitor-Secret", "")
+    if not secret or not hmac.compare_digest(secret, supplied):
+        raise HTTPException(403, "Invalid monitor secret")
+    if not DATABASE_URL or not BOT_TOKEN:
+        raise HTTPException(503, "DATABASE_URL and BOT_TOKEN are required")
+    from app.db_compat import connect_postgres
+    from aiogram import Bot
+    from aiogram.client.default import DefaultBotProperties
+    from aiogram.enums import ParseMode
+    from bot.botTTT_ux_update import monitor_once, init_db
+
+    # Create missing additive tables before taking the cross-instance advisory lock.
+    init_db()
+    lock_connection = connect_postgres(DATABASE_URL)
+    locked = False
+    bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    try:
+        locked = bool(lock_connection.execute(
+            "SELECT pg_try_advisory_lock(771923640521)"
+        ).fetchone()[0])
+        if not locked:
+            return {"status": "skipped", "reason": "another monitor cycle is running"}
+        result = await monitor_once(bot)
+        return {"status": "ok", **result}
+    finally:
+        await bot.session.close()
+        lock_connection.close()
+
 
 # Serve the Telegram Mini App from the same origin as the API.
 from fastapi.staticfiles import StaticFiles
