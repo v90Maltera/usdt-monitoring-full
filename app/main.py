@@ -479,7 +479,7 @@ def upload_payout_proof(
     user: dict = Depends(admin)
 ):
     content_type=screenshot.content_type or ''
-    allowed={'image/jpeg':('.jpg',b'\\xff\\xd8\\xff'),'image/png':('.png',b'\\x89PNG\\r\\n\\x1a\\n'),'image/webp':('.webp',None)}
+    allowed={'image/jpeg':('.jpg',b'\xff\xd8\xff'),'image/png':('.png',b'\x89PNG\r\n\x1a\n'),'image/webp':('.webp',None)}
     if content_type not in allowed: raise HTTPException(422,'Proof must be JPG, PNG or WEBP')
     image_bytes=screenshot.file.read(8*1024*1024+1)
     if len(image_bytes)>8*1024*1024: raise HTTPException(413,'Proof must be 8 MB or smaller')
@@ -512,9 +512,9 @@ def upload_payout_proof(
         con.execute("UPDATE payout_requests SET status='paid',paid_at=?,screenshot_file_id=?,tx_hash=NULL,admin_id=?,confirmation_admin_id=? WHERE id=?",
                     (now,f'local:{final_path.name}',int(user['id']),int(user['id']),request_id))
         result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
-    message=(f"✅ <b>ВЫПЛАТА ОТМЕЧЕНА ПО РУЧНОМУ ПОДТВЕРЖДЕНИЮ · #{request_id}</b>\\n\\n"
-             f"💰 Сумма: <b>{html_escape(str(result['amount']))} USDT</b>\\n"
-             f"👛 Получатель: <code>{html_escape(str(result['wallet_address']))}</code>\\n"
+    message=(f"✅ <b>ВЫПЛАТА ОТМЕЧЕНА ПО РУЧНОМУ ПОДТВЕРЖДЕНИЮ · #{request_id}</b>\n\n"
+             f"💰 Сумма: <b>{html_escape(str(result['amount']))} USDT</b>\n"
+             f"👛 Получатель: <code>{html_escape(str(result['wallet_address']))}</code>\n"
              f"📝 Назначение: {html_escape(str(result['purpose'] or '—'))}\\n"
              "📸 Администратор приложил скриншот. Это ручное подтверждение, не проверка блокчейна.")
     try:
