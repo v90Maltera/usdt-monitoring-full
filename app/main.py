@@ -1228,15 +1228,49 @@ async def telegram_webhook(request: Request):
         payload = await request.json()
     except Exception as exc:
         raise HTTPException(400, "Invalid Telegram update JSON") from exc
+    update_id = payload.get("update_id")
+    if not isinstance(update_id, int) or update_id <= 0:
+        raise HTTPException(400, "Telegram update_id is missing or invalid")
+    dispatcher = await _get_serverless_dispatcher()
+    now = int(time.time())
+    # Telegram may retry webhook deliveries. Claim each update exactly once,
+    # allowing a retry only after a previous attempt failed or became stale.
+    with write_connect() as con:
+        claimed = con.execute(
+            """INSERT INTO telegram_update_receipts(update_id,received_at,status)
+               VALUES(?,?,'processing')
+               ON CONFLICT(update_id) DO UPDATE SET
+                 received_at=excluded.received_at,status='processing',processed_at=NULL
+               WHERE telegram_update_receipts.status='failed'
+                  OR (telegram_update_receipts.status='processing' AND telegram_update_receipts.received_at < ?)
+               RETURNING update_id""",
+            (update_id, now, now - 300),
+        ).fetchone()
+        if update_id % 500 == 0:
+            con.execute("DELETE FROM telegram_update_receipts WHERE received_at < ?", (now - 30 * 86400,))
+    if claimed is None:
+        return {"ok": True, "duplicate": True}
+
     from aiogram import Bot
     from aiogram.client.default import DefaultBotProperties
     from aiogram.enums import ParseMode
     from aiogram.types import Update
-    dispatcher = await _get_serverless_dispatcher()
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     try:
         update = Update.model_validate(payload, context={"bot": bot})
         await dispatcher.feed_update(bot, update)
+        with write_connect() as con:
+            con.execute(
+                "UPDATE telegram_update_receipts SET status='processed',processed_at=? WHERE update_id=?",
+                (int(time.time()), update_id),
+            )
+    except Exception:
+        with write_connect() as con:
+            con.execute(
+                "UPDATE telegram_update_receipts SET status='failed' WHERE update_id=?",
+                (update_id,),
+            )
+        raise
     finally:
         await bot.session.close()
     return {"ok": True}
