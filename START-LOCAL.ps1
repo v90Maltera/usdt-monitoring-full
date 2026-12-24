@@ -89,7 +89,13 @@ if (!(Test-Path -LiteralPath $env:DB_PATH)) {
     throw "Database file not found: $env:DB_PATH"
 }
 
-Write-Host "Database found."
+Write-Host "Checking existing SQLite schema (read-only)..."
+& $Python (Join-Path $ProjectRoot "deploy\preflight.py") --db $env:DB_PATH
+if ($LASTEXITCODE -ne 0) {
+    throw "Database schema is incomplete. Run deploy\migrate_database.py --db <DB_PATH> and start again."
+}
+
+Write-Host "Database and schema are ready."
 Write-Host "Starting API at http://localhost:8000"
 Write-Host "Press Ctrl+C to stop."
 
