@@ -6,6 +6,7 @@ import argparse
 import ast
 import json
 import sqlite3
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -55,7 +56,7 @@ def main() -> int:
     try:
         online_backup(source, backup)
         apply_bot_init_db(source)
-        result = __import__("subprocess").run(
+        result = subprocess.run(
             [sys.executable, str(ROOT / "deploy" / "preflight.py"), "--db", str(source)],
             capture_output=True, text=True, check=False,
         )
