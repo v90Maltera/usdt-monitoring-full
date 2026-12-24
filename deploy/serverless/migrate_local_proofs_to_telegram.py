@@ -191,7 +191,8 @@ def main() -> int:
             "backup": str(backup_path),
             "expense_receipts_migrated": migrated_expenses,
             "payout_proofs_migrated": migrated_payouts,
-            "source_database_unchanged": False,
+            "sqlite_copy_updated": True,
+            "original_database_unchanged": True,
             "original_image_files_deleted": False,
         }, ensure_ascii=False, indent=2))
         return 0
