@@ -4,7 +4,19 @@
   const state = { user:null, page:'overview', data:{}, loading:false };
   const $ = s => document.querySelector(s);
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const fmt = v => { const n=Number(v||0); return n.toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2}); };
+  const fmt = v => {
+    const raw=String(v ?? '0').trim().replace(',','.');
+    if(!/^-?\\d+(?:\\.\\d+)?$/.test(raw)){
+      const n=Number(v||0);
+      return Number.isFinite(n)?n.toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:6}):'0,00';
+    }
+    const negative=raw.startsWith('-');
+    const unsigned=negative?raw.slice(1):raw;
+    const [whole,part='']=unsigned.split('.');
+    const grouped=whole.replace(/\\B(?=(\\d{3})+(?!\\d))/g,' ');
+    const fraction=part.slice(0,6).replace(/0+$/,'').padEnd(2,'0');
+    return (negative?'-':'')+grouped+','+fraction;
+  };
   const date = v => v ? new Date(Number(v)*1000).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}) : '—';
   const statusName = s => ({pending:'Ожидает',awaiting_confirmation:'Проверка оплаты',paid:'Оплачена',cancelled:'Отменена',delivery_failed:'Не доставлена',approved:'Одобрена',rejected:'Отклонена'}[s]||s||'—');
   const status = s => `<span class="status ${esc(s)}">${esc(statusName(s))}</span>`;
