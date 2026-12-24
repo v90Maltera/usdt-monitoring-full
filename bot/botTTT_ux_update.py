@@ -2698,136 +2698,145 @@ async def payout_hash_handler(message: Message, bot: Bot):
         return
     await finish_payout_confirmation(message, bot, tx_hash=text.lower())
 
-async def monitor_loop(bot: Bot):
-    # При первом запуске для каждого кошелька фиксируем последнюю известную транзакцию,
-    # но не импортируем и не рассылаем старую историю. Дальше обрабатываем только то,
-    # что появилось выше сохранённой контрольной транзакции.
+async def monitor_once(bot: Bot) -> dict:
+    """Run one bounded TRON scan; safe to invoke from a scheduled serverless request."""
+    totals = {"wallets": 0, "new_transactions": 0, "notifications": 0, "failed_wallets": 0}
     with db() as c:
         c.execute("""CREATE TABLE IF NOT EXISTS wallet_monitor_state (
             wallet_id INTEGER PRIMARY KEY,
             last_txid TEXT NOT NULL DEFAULT '',
             FOREIGN KEY(wallet_id) REFERENCES wallets(id)
         )""")
-    await asyncio.sleep(3)
-    while True:
-        rows = wallets()
-        if rows:
+    wallet_rows = wallets()
+    totals["wallets"] = len(wallet_rows)
+    if not wallet_rows:
+        return totals
+
+    async with aiohttp.ClientSession() as session:
+        for wallet in wallet_rows:
             try:
-                async with aiohttp.ClientSession() as session:
-                    for wallet in rows:
-                        try:
-                            payload = await fetch_transfers(session, wallet["address"])
-                            transfers = payload.get("data") or []
-                            # API returns newest first. Keep only the configured USDT contract.
-                            transfers = [item for item in transfers
-                                         if (item.get("token_info") or {}).get("address", "").strip() == USDT_CONTRACT]
-                            if not transfers:
+                payload = await fetch_transfers(session, wallet["address"])
+                transfers = payload.get("data") or []
+                transfers = [
+                    item for item in transfers
+                    if (item.get("token_info") or {}).get("address", "").strip() == USDT_CONTRACT
+                ]
+                with db() as c:
+                    state = c.execute(
+                        "SELECT last_txid FROM wallet_monitor_state WHERE wallet_id=?",
+                        (wallet["id"],),
+                    ).fetchone()
+
+                if transfers:
+                    newest_txid = str(transfers[0].get("transaction_id", ""))
+                    if state is None:
+                        # First sight of a wallet: establish a cursor without importing
+                        # historic transfers or sending historic notifications.
+                        with db() as c:
+                            c.execute(
+                                "INSERT INTO wallet_monitor_state(wallet_id,last_txid) VALUES(?,?) "
+                                "ON CONFLICT(wallet_id) DO UPDATE SET last_txid=excluded.last_txid",
+                                (wallet["id"], newest_txid),
+                            )
+                    else:
+                        last_txid = state["last_txid"]
+                        new_transfers = []
+                        for item in transfers:  # newest first
+                            if str(item.get("transaction_id", "")) == last_txid:
+                                break
+                            new_transfers.append(item)
+
+                        for item in reversed(new_transfers):
+                            token = item.get("token_info") or {}
+                            txid = str(item.get("transaction_id", ""))
+                            from_addr = str(item.get("from", ""))
+                            to_addr = str(item.get("to", ""))
+                            raw = str(item.get("value", "0"))
+                            decimals = int(token.get("decimals", USDT_DECIMALS))
+                            amount = Decimal(raw) / (Decimal(10) ** decimals)
+                            timestamp = int(item.get("block_timestamp", 0))
+                            event_key = f"{txid}:{from_addr}:{to_addr}:{raw}:{timestamp}:{wallet['id']}"
+                            with db() as c:
+                                cur = c.execute(
+                                    """INSERT OR IGNORE INTO transactions
+                                       (wallet_id,txid,event_key,from_address,to_address,amount,block_timestamp,notified)
+                                       VALUES(?,?,?,?,?,?,?,0)""",
+                                    (wallet["id"], txid, event_key, from_addr, to_addr, str(amount), timestamp),
+                                )
+                                inserted = cur.rowcount == 1
+                                if not inserted:
+                                    existing = c.execute(
+                                        "SELECT notified FROM transactions WHERE event_key=?",
+                                        (event_key,),
+                                    ).fetchone()
+                                    if existing is None or int(existing["notified"] or 0) == 1:
+                                        continue
+
+                            incoming = to_addr.strip() == wallet["address"].strip()
+                            direction = "📥 ПОСТУПЛЕНИЕ USDT" if incoming else "📤 ИСХОДЯЩИЙ ПЕРЕВОД USDT"
+                            sign = "+" if incoming else "−"
+                            try:
                                 balance = await get_usdt_balance(session, wallet["address"])
                                 save_wallet_balance(wallet["id"], balance)
-                                continue
+                                balance_line = f"\\n💰 Текущий баланс: {money(balance)} USDT"
+                            except Exception as exc:
+                                log.warning("Balance refresh failed for %s: %s", wallet["name"], exc)
+                                balance_line = "\\n💰 Баланс: не удалось обновить, повторим проверку"
 
-                            with db() as c:
-                                state = c.execute(
-                                    "SELECT last_txid FROM wallet_monitor_state WHERE wallet_id=?",
-                                    (wallet["id"],)
-                                ).fetchone()
-
-                            newest_txid = str(transfers[0].get("transaction_id", ""))
-                            if state is None:
-                                # Первый запуск/новый кошелёк: запоминаем текущую верхушку истории,
-                                # не записывая старые переводы в историю бота и не отправляя уведомления.
-                                with db() as c:
-                                    c.execute(
-                                        "INSERT OR REPLACE INTO wallet_monitor_state(wallet_id,last_txid) VALUES(?,?)",
-                                        (wallet["id"], newest_txid)
+                            message_text = (
+                                f"{direction} (TRC20)\\n\\n"
+                                f"👛 Кошелёк: {wallet['name']}\\n"
+                                f"💵 Сумма: {sign}{money(amount)} USDT\\n"
+                                f"🕒 Время: {fmt_time(timestamp)}\\n"
+                                f"От: {from_addr}\\nКому: {to_addr}\\n"
+                                f"🔗 Транзакция: {explorer(txid)}"
+                                f"{balance_line}"
+                            )
+                            if wallet["group_id"] is not None:
+                                try:
+                                    await bot.send_message(
+                                        int(wallet["group_id"]), message_text,
+                                        disable_web_page_preview=True,
+                                    )
+                                    with db() as c:
+                                        c.execute(
+                                            "UPDATE transactions SET notified=1 WHERE event_key=?",
+                                            (event_key,),
+                                        )
+                                    totals["notifications"] += 1
+                                except Exception:
+                                    log.exception(
+                                        "Failed to notify group for wallet %s: %s",
+                                        wallet["name"], txid,
                                     )
                             else:
-                                last_txid = state["last_txid"]
-                                new_transfers = []
-                                found_cursor = False
-                                for item in transfers:  # newest first
-                                    if str(item.get("transaction_id", "")) == last_txid:
-                                        found_cursor = True
-                                        break
-                                    new_transfers.append(item)
-
-                                # Обрабатываем только новые события, от старых к новым.
-                                for item in reversed(new_transfers):
-                                    token = item.get("token_info") or {}
-                                    txid = str(item.get("transaction_id", ""))
-                                    from_addr = str(item.get("from", ""))
-                                    to_addr = str(item.get("to", ""))
-                                    raw = str(item.get("value", "0"))
-                                    decimals = int(token.get("decimals", USDT_DECIMALS))
-                                    amount = Decimal(raw) / (Decimal(10) ** decimals)
-                                    ts = int(item.get("block_timestamp", 0))
-                                    event_key = f"{txid}:{from_addr}:{to_addr}:{raw}:{ts}:{wallet['id']}"
-                                    with db() as c:
-                                        cur = c.execute(
-                                            """INSERT OR IGNORE INTO transactions(wallet_id,txid,event_key,from_address,to_address,amount,block_timestamp,notified)
-                                               VALUES(?,?,?,?,?,?,?,0)""",
-                                            (wallet["id"], txid, event_key, from_addr, to_addr, str(amount), ts)
-                                        )
-                                        inserted = cur.rowcount == 1
-                                        if not inserted:
-                                            existing = c.execute(
-                                                "SELECT notified FROM transactions WHERE event_key=?", (event_key,)
-                                            ).fetchone()
-                                            if existing is None or int(existing["notified"] or 0) == 1:
-                                                continue
-
-                                    incoming = to_addr.strip() == wallet["address"].strip()
-                                    direction = "📥 ПОСТУПЛЕНИЕ USDT" if incoming else "📤 ИСХОДЯЩИЙ ПЕРЕВОД USDT"
-                                    sign = "+" if incoming else "−"
-                                    try:
-                                        balance = await get_usdt_balance(session, wallet["address"])
-                                        save_wallet_balance(wallet["id"], balance)
-                                        balance_line = f"\n💰 Текущий баланс: {money(balance)} USDT"
-                                    except Exception as e:
-                                        log.warning("Balance refresh failed for %s: %s", wallet["name"], e)
-                                        balance_line = "\n💰 Баланс: не удалось обновить, повторим проверку"
-
-                                    text = (
-                                        f"{direction} (TRC20)\n\n"
-                                        f"👛 Кошелёк: {wallet['name']}\n"
-                                        f"💵 Сумма: {sign}{money(amount)} USDT\n"
-                                        f"🕒 Время: {fmt_time(ts)}\n"
-                                        f"От: {from_addr}\nКому: {to_addr}\n"
-                                        f"🔗 Транзакция: {explorer(txid)}"
-                                        f"{balance_line}"
-                                    )
-                                    if wallet["group_id"] is not None:
-                                        try:
-                                            await bot.send_message(int(wallet["group_id"]), text, disable_web_page_preview=True)
-                                            with db() as c:
-                                                c.execute("UPDATE transactions SET notified=1 WHERE event_key=?", (event_key,))
-                                        except Exception:
-                                            log.exception("Failed to notify group for wallet %s: %s", wallet["name"], txid)
-                                    else:
-                                        with db() as c:
-                                            c.execute("UPDATE transactions SET notified=1 WHERE event_key=?", (event_key,))
-
-                                # Сдвигаем курсор на самую новую транзакцию после обработки.
-                                # Если контрольная транзакция не попала в лимит API, всё равно
-                                # двигаемся вперёд, чтобы дальнейшие циклы не дублировали уведомления.
                                 with db() as c:
                                     c.execute(
-                                        "INSERT INTO wallet_monitor_state(wallet_id,last_txid) VALUES(?,?) "
-                                        "ON CONFLICT(wallet_id) DO UPDATE SET last_txid=excluded.last_txid",
-                                        (wallet["id"], newest_txid)
+                                        "UPDATE transactions SET notified=1 WHERE event_key=?",
+                                        (event_key,),
                                     )
+                            totals["new_transactions"] += 1
 
-                            balance = await get_usdt_balance(session, wallet["address"])
-                            save_wallet_balance(wallet["id"], balance)
-                        except asyncio.CancelledError:
-                            raise
-                        except Exception as e:
-                            log.exception("Monitor failed for wallet %s: %s", wallet["name"], e)
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                log.exception("Monitor cycle failed: %s", e)
+                    with db() as c:
+                        c.execute(
+                            "INSERT INTO wallet_monitor_state(wallet_id,last_txid) VALUES(?,?) "
+                            "ON CONFLICT(wallet_id) DO UPDATE SET last_txid=excluded.last_txid",
+                            (wallet["id"], newest_txid),
+                        )
+
+                balance = await get_usdt_balance(session, wallet["address"])
+                save_wallet_balance(wallet["id"], balance)
+            except Exception:
+                totals["failed_wallets"] += 1
+                log.exception("Monitor failed for wallet %s", wallet["name"])
+    return totals
+
+
+async def monitor_loop(bot: Bot):
+    while True:
+        await monitor_once(bot)
         await asyncio.sleep(POLL_SECONDS)
+
 
 async def register_group_chat(chat_id: int, title: str, chat_type: str, bot_status: str, added_by: int | None = None):
     now = int(time.time())
