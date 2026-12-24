@@ -95,7 +95,7 @@ class PostgresCompatConnection:
             table = match.group(1)
             return (
                 "SELECT (c.ordinal_position - 1)::int AS cid, c.column_name AS name, "
-                "c.data_type AS type, CASE WHEN c.is_nullable='NO' THEN 1 ELSE 0 END AS "notnull", "
+                'c.data_type AS type, CASE WHEN c.is_nullable=\'NO\' THEN 1 ELSE 0 END AS "notnull", '
                 "c.column_default AS dflt_value, "
                 "CASE WHEN EXISTS (SELECT 1 FROM pg_constraint con "
                 "JOIN pg_class rel ON rel.oid=con.conrelid "
