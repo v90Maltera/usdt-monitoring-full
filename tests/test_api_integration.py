@@ -467,3 +467,17 @@ def test_read_only_database_uri_supports_paths_with_spaces(tmp_path, monkeypatch
     client = TestClient(module.app, base_url='http://127.0.0.1')
     assert client.get('/health').json()['integrity_check'] == 'ok'
 
+def test_migration_refuses_empty_sqlite_database(tmp_path):
+    import subprocess
+
+    empty = tmp_path / 'empty.sqlite3'
+    empty.touch()
+    result = subprocess.run(
+        [sys.executable, str(ROOT / 'deploy' / 'migrate_database.py'), '--db', str(empty)],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 2
+    assert 'missing core tables' in result.stdout
+    assert empty.stat().st_size == 0
+    assert not list(tmp_path.glob('empty.before-migration-*.sqlite3'))
+
