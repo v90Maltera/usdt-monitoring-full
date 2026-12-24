@@ -455,3 +455,12 @@ def test_backup_first_sqlite_migration_without_starting_bot(tmp_path):
         assert migrated.execute('SELECT COUNT(*) FROM transactions').fetchone()[0] == 1
         assert saved.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
 
+def test_read_only_database_uri_supports_paths_with_spaces(tmp_path, monkeypatch):
+    folder = tmp_path / 'database folder with spaces'
+    folder.mkdir()
+    db_path = folder / 'majestic usdt.sqlite3'
+    make_database(db_path)
+    module = load_app(monkeypatch, db_path)
+    client = TestClient(module.app, base_url='http://127.0.0.1')
+    assert client.get('/health').json()['integrity_check'] == 'ok'
+
