@@ -92,7 +92,7 @@ python deploy\serverless\migrate_sqlite_to_postgres.py --db ".\data\majestic_usd
 7. Build Command и Output Directory оставь пустыми.
 8. Нажми Deploy.
 
-В корне уже добавлены `main.py`, `vercel.json`, `.python-version` и Python dependencies. FastAPI обслуживает Mini App из `web/`.
+FastAPI entrypoint — `app/main.py`; добавлены `vercel.json`, `.python-version` и Python dependencies. FastAPI обслуживает Mini App из `web/`.
 
 После первого Deploy скопируй домен вида `https://usdt-monitoring-....vercel.app`.
 
