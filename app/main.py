@@ -302,8 +302,8 @@ def get_groups(_: dict = Depends(admin)):
             wallet_balance_total=sum((Decimal(str(w.get('blockchain_balance') or '0')) for w in ws),Decimal('0'))
             expense_total=Decimal('0')
             if table_exists(con,'expenses') and 'group_id' in {x['name'] for x in con.execute('PRAGMA table_info("expenses")')}:
-                expense_row=con.execute('SELECT COALESCE(SUM(CAST(amount AS REAL)),0) FROM expenses WHERE group_id=?',(gid,)).fetchone()
-                expense_total=Decimal(str(expense_row[0] or 0))
+                expense_rows=con.execute('SELECT amount FROM expenses WHERE group_id=?',(gid,)).fetchall()
+                expense_total=sum((Decimal(str(row['amount'] or '0')) for row in expense_rows),Decimal('0'))
             result.append({'id':gid,'title':title or str(gid),'wallets':ws,'wallet_count':len(ws),'wallet_balance_total':format(wallet_balance_total,'f'),'expense_total':format(expense_total,'f'),'chat_type':meta.get('chat_type'),'bot_status':meta.get('bot_status'),'can_bind':meta.get('bot_status') not in (None,'left','kicked'),'updated_at':meta.get('updated_at')})
         return result
 
@@ -321,8 +321,8 @@ def member_groups(user: dict = Depends(current_user)):
             balance=sum((Decimal(str(w.get('blockchain_balance') or '0')) for w in wallets),Decimal(0))
             expense_total=Decimal('0')
             if table_exists(con,'expenses') and 'group_id' in {x['name'] for x in con.execute('PRAGMA table_info("expenses")')}:
-                row=con.execute('SELECT COALESCE(SUM(CAST(amount AS REAL)),0) FROM expenses WHERE group_id=?',(gid,)).fetchone()
-                expense_total=Decimal(str(row[0] or 0))
+                expense_rows=con.execute('SELECT amount FROM expenses WHERE group_id=?',(gid,)).fetchall()
+                expense_total=sum((Decimal(str(row['amount'] or '0')) for row in expense_rows),Decimal('0'))
             result.append({**dict(r),'wallets':wallets,'wallet_count':len(wallets),'wallet_balance_total':str(balance),'expense_total':str(expense_total)})
         return result
 
