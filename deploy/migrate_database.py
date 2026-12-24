@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Back up and apply the bot's additive SQLite schema migrations without starting polling."""
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import sqlite3
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def online_backup(source: Path, destination: Path) -> None:
+    src = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=15)
+    dst = sqlite3.connect(destination, timeout=15)
+    try:
+        src.backup(dst)
+        integrity = dst.execute("PRAGMA integrity_check").fetchone()[0]
+        if integrity != "ok":
+            raise RuntimeError(f"Backup integrity check failed: {integrity}")
+    finally:
+        dst.close()
+        src.close()
+    if sys.platform != "win32":
+        destination.chmod(0o600)
+
+
+def apply_bot_init_db(source: Path) -> None:
+    bot_source = ROOT / "bot" / "botTTT_ux_update.py"
+    tree = ast.parse(bot_source.read_text(encoding="utf-8"), filename=str(bot_source))
+    required = {"db", "init_db"}
+    nodes = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in required]
+    found = {node.name for node in nodes}
+    if found != required:
+        raise RuntimeError(f"Could not locate bot schema functions: {sorted(required - found)}")
+    namespace = {"sqlite3": sqlite3, "DB_PATH": str(source)}
+    module = ast.Module(body=nodes, type_ignores=[])
+    exec(compile(module, str(bot_source), "exec"), namespace)
+    namespace["init_db"]()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", required=True, type=Path, help="Existing database COPY; original is backed up before migration")
+    args = parser.parse_args()
+    source = args.db.expanduser().resolve()
+    if not source.is_file():
+        print(json.dumps({"status": "fail", "error": f"Database file not found: {source}"}, ensure_ascii=False))
+        return 2
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+    backup = source.with_name(f"{source.stem}.before-migration-{stamp}{source.suffix}")
+    try:
+        online_backup(source, backup)
+        apply_bot_init_db(source)
+        result = __import__("subprocess").run(
+            [sys.executable, str(ROOT / "deploy" / "preflight.py"), "--db", str(source)],
+            capture_output=True, text=True, check=False,
+        )
+        report = json.loads(result.stdout) if result.stdout.strip() else {"status": "fail", "error": result.stderr.strip()}
+        report.update({"migration_backup": str(backup), "migration_applied": True})
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if result.returncode == 0 else 2
+    except Exception as exc:
+        print(json.dumps({"status": "fail", "database": str(source), "migration_backup": str(backup) if backup.exists() else None, "error": str(exc)}, ensure_ascii=False, indent=2))
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
