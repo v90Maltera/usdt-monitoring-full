@@ -91,6 +91,14 @@ python deploy\serverless\migrate_sqlite_to_postgres.py --db ".\data\majestic_usd
 
 Сохрани JSON-отчёт. После импорта не запускай скрипт повторно в ту же базу: для повторного теста создай новый пустой Supabase проект.
 
+Пока `DATABASE_URL` установлен в PowerShell, проверь уже импортированную PostgreSQL базу:
+
+```powershell
+python deploy\serverless\smoke_test_postgres.py
+```
+
+Smoke test только читает БД: проверяет обязательные таблицы/колонки, уникальный индекс транзакций, identity sequences и отсутствие ссылок `local:` на файлы.
+
 ## 4. Подключи GitHub к Vercel
 
 1. Открой https://vercel.com и войди через GitHub.
