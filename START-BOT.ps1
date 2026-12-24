@@ -14,8 +14,19 @@ if ($NeedVenv) {
 }
 & $Python -m pip install -r bot\requirements.txt
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось установить зависимости Telegram-бота.' }
-$envFile = Get-Content '.env' | Where-Object { $_ -match '^\s*[^#][^=]*=' }
-foreach ($line in $envFile) { $pair = $line -split '=',2; [Environment]::SetEnvironmentVariable($pair[0].Trim(), $pair[1].Trim(), 'Process') }
+Get-Content -LiteralPath '.env' | ForEach-Object {
+    $line = $_.Trim()
+    if (!$line -or $line.StartsWith('#')) { return }
+    $separator = $line.IndexOf('=')
+    if ($separator -lt 1) { return }
+    $key = $line.Substring(0, $separator).Trim()
+    $value = $line.Substring($separator + 1).Trim()
+    if (($value.StartsWith('"') -and $value.EndsWith('"')) -or
+        ($value.StartsWith("'") -and $value.EndsWith("'"))) {
+        $value = $value.Substring(1, $value.Length - 2)
+    }
+    [Environment]::SetEnvironmentVariable($key, $value, 'Process')
+}
 if (!$env:BOT_TOKEN -or $env:BOT_TOKEN -match 'REPLACE_WITH_REAL_TOKEN') { throw 'Заполни BOT_TOKEN в .env.' }
 if (!$env:ADMIN_IDS -or $env:ADMIN_IDS -notmatch '^\s*\d+(\s*,\s*\d+)*\s*$') { throw 'Укажи числовые Telegram ID в ADMIN_IDS.' }
 if (!(Test-Path $env:DB_PATH)) { throw "DB_PATH не найден: $env:DB_PATH" }
