@@ -127,15 +127,15 @@ chmod 600 /opt/usdt-monitoring/data/majestic_usdt.sqlite3
 ```
 
 4. Отредактируй `.env`: укажи `DB_PATH=/opt/usdt-monitoring/data/majestic_usdt.sqlite3`, `BOT_TOKEN`, `ADMIN_IDS`, `WEBAPP_URL=https://твой-домен/`, `TRONGRID_API_KEY`, `POLL_SECONDS=30`, `BACKUP_KEEP=100`, `LOCAL_DEV_AUTH=false`. Убедись, что файл `.env` доступен только владельцу.
-5. После установки зависимостей и настройки `.env` сначала запусти обновлённый бот на копии БД: его `init_db()` выполнит предусмотренные аддитивные миграции. Затем проверь схему read-only командой `python3 deploy/preflight.py --db /opt/usdt-monitoring/data/majestic_usdt.sqlite3`. Только после успешного preflight запусти API:
+5. Примени аддитивные миграции к копии БД без запуска polling и без обращения к Telegram:
 
 ```bash
 sudo nano /opt/usdt-monitoring/.env
+sudo -u usdtmonitor /opt/usdt-monitoring/.venv/bin/python deploy/migrate_database.py --db /opt/usdt-monitoring/data/majestic_usdt.sqlite3
+sudo -u usdtmonitor /opt/usdt-monitoring/.venv/bin/python deploy/preflight.py --db /opt/usdt-monitoring/data/majestic_usdt.sqlite3
 sudo systemctl start usdt-monitoring-bot
-sudo systemctl status usdt-monitoring-bot
-python3 deploy/preflight.py --db /opt/usdt-monitoring/data/majestic_usdt.sqlite3
 sudo systemctl start usdt-monitoring-api
-sudo systemctl status usdt-monitoring-api
+sudo systemctl status usdt-monitoring-api usdt-monitoring-bot
 ```
 
 6. Настрой Caddy по примеру `deploy/caddy/Caddyfile.example`, замени домен и перезагрузи Caddy. В BotFather укажи полученный HTTPS URL.
