@@ -275,6 +275,8 @@ def test_member_scope_and_request_creation(tmp_path, monkeypatch):
     assert manual_paid.status_code == 200 and manual_paid.json()['status'] == 'paid'
     assert manual_paid.json()['group_notification_sent'] is True
     assert manual_paid.json()['tx_hash'] is None
+    assert manual_paid.json()['screenshot_file_id'].startswith('local:')
+    assert manual_paid.json()['screenshot_file_id'].split(':',1)[1].startswith(f'{payout_id}-')
     assert client.get(f'/api/v1/requests/payouts/{payout_id}/proof', headers=member_headers).content == proof_png
     assert client.get('/api/v1/requests/payouts', headers=admin_headers).json()[0]['has_screenshot'] is True
 
