@@ -499,7 +499,7 @@ def get_payout_requests(limit:int=Query(100,ge=1,le=500), offset:int=Query(0,ge=
     sql+=' ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?'; params.extend([limit,offset])
     result=rows(sql,tuple(params))
     for item in result:
-        item['has_screenshot']=bool(item.get('screenshot_file_id') or local_payout_proof_for(int(item['id'])))
+        item['has_screenshot']=bool(item.get('screenshot_file_id') or local_payout_proof_for(int(item['id']),item.get('screenshot_file_id')))
     return result
 
 def local_receipt_for(request_id: int) -> Path | None:
@@ -508,7 +508,15 @@ def local_receipt_for(request_id: int) -> Path | None:
         if candidate.is_file(): return candidate
     return None
 
-def local_payout_proof_for(request_id: int) -> Path | None:
+def local_payout_proof_for(request_id: int, screenshot_file_id: str | None = None) -> Path | None:
+    # New uploads store a unique private filename in the DB, preventing concurrent
+    # attempts from overwriting or deleting another administrator's committed proof.
+    if screenshot_file_id and str(screenshot_file_id).startswith('local:'):
+        filename=str(screenshot_file_id)[6:]
+        candidate=PAYOUT_PROOFS_DIR / filename
+        if Path(filename).name == filename and candidate.suffix.lower() in {'.jpg','.jpeg','.png','.webp'} and candidate.is_file():
+            return candidate
+    # Backward compatibility with proofs stored by the earlier fixed-name scheme.
     for suffix in ('.jpg','.jpeg','.png','.webp'):
         candidate = PAYOUT_PROOFS_DIR / f'{request_id}{suffix}'
         if candidate.is_file(): return candidate
@@ -537,7 +545,7 @@ def get_payout_proof(request_id: int, user: dict = Depends(current_user)):
         if not user.get('is_admin'):
             if int(row['requester_id'] or 0) != int(user['id']): raise HTTPException(403,'You can only view proof for your own payout')
             if not telegram_group_member(int(row['source_chat_id']),int(user['id'])): raise HTTPException(403,'You are not a member of this Telegram group')
-    path=local_payout_proof_for(request_id)
+    path=local_payout_proof_for(request_id,row['screenshot_file_id'])
     if path:
         media={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp'}[path.suffix.lower()]
         return FileResponse(path,media_type=media,filename=path.name,headers={'Cache-Control':'private, no-store'})
@@ -582,8 +590,9 @@ def upload_payout_proof(
         if int(row['confirmation_admin_id']) != int(user['id']):
             raise HTTPException(409,'Only the administrator who started confirmation can upload proof')
     PAYOUT_PROOFS_DIR.mkdir(parents=True,exist_ok=True)
-    final_path=PAYOUT_PROOFS_DIR/f'{request_id}{suffix}'
-    temp_path=PAYOUT_PROOFS_DIR/f'{request_id}{suffix}.tmp'
+    unique_name=f'{request_id}-{time.time_ns()}{suffix}'
+    final_path=PAYOUT_PROOFS_DIR/unique_name
+    temp_path=PAYOUT_PROOFS_DIR/f'{unique_name}.tmp'
     try:
         temp_path.write_bytes(image_bytes)
         temp_path.replace(final_path)
