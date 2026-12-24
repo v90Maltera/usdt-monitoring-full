@@ -368,6 +368,23 @@ def get_expenses(
     sql+=' ORDER BY e.created_at DESC,e.id DESC LIMIT ? OFFSET ?'; params.extend([limit,offset])
     return rows(sql,tuple(params))
 
+@app.get('/api/v1/expenses/count')
+def count_expenses(
+    group_id:int|None=None, wallet_id:int|None=None,
+    period:str=Query('all',pattern='^(1|7|30|all)$'),
+    _:dict=Depends(admin)
+):
+    sql='SELECT COUNT(*) FROM expenses e'
+    where=[]; params=[]
+    if group_id is not None: where.append('e.group_id=?'); params.append(group_id)
+    if wallet_id is not None: where.append('e.wallet_id=?'); params.append(wallet_id)
+    if period!='all':
+        where.append('e.created_at>=?'); params.append(int(time.time())-int(period)*24*60*60)
+    if where: sql+=' WHERE '+' AND '.join(where)
+    with connect() as con:
+        total=con.execute(sql,tuple(params)).fetchone()[0]
+    return {'total':int(total)}
+
 @app.get('/api/v1/expenses/report')
 def expenses_report(period: str = Query('all', pattern='^(1|7|30|all)$'), group_id: int | None = None, wallet_id: int | None = None, _: dict = Depends(admin)):
     now = int(time.time())
