@@ -55,8 +55,10 @@
     const qs=new URLSearchParams({limit:String(limit),offset:String(offset),period:filters.period||'all'});
     if(filters.groupId)qs.set('group_id',filters.groupId);
     if(filters.walletId)qs.set('wallet_id',filters.walletId);
-    const [rows,count]=await Promise.all([api('/api/v1/expenses?'+qs.toString()),api('/api/v1/expenses/count?'+new URLSearchParams([...qs].filter(([k])=>!['limit','offset'].includes(k))).toString())]);
+    let [rows,count]=await Promise.all([api('/api/v1/expenses?'+qs.toString()),api('/api/v1/expenses/count?'+new URLSearchParams([...qs].filter(([k])=>!['limit','offset'].includes(k))).toString())]);
     const total=Number(count.total||0);
+    const safeOffset=total?Math.min(offset,Math.floor((total-1)/limit)*limit):0;
+    if(safeOffset!==offset){state.data.expenseOffset=safeOffset;qs.set('offset',String(safeOffset));rows=await api('/api/v1/expenses?'+qs.toString());}
     const groupShortcuts=groups.map(g=>'<button class="btn small" data-expense-group-pick="'+g.id+'">'+esc(g.title)+'</button>').join('');
     const groupShortcutPanel=!filters.groupId?'<section class="panel"><div class="panel-head"><div><h2>Расходы по группам</h2><p>Выбери группу, затем кошелёк и период.</p></div></div><div class="quick-actions">'+groupShortcuts+'</div></section>':'';
     const groupBack=filters.groupId?'<button class="btn small" data-expense-clear-group>← Все группы</button>':'';
@@ -76,9 +78,17 @@
   async function deleteExpense(id){if(!confirm(`Удалить запись расхода #${id}? История заявки, если она есть, останется.`))return;await api(`/api/v1/expenses/${id}`,{method:'DELETE'});toast('Расход удалён');await renderPage();}
   async function exportExpenses(){const period=document.querySelector('#reportPeriod')?.value||'all';const walletId=document.querySelector('#reportWallet')?.value||'';const groupId=document.querySelector('#reportGroup')?.value||'';const headers={};if(tg?.initData)headers.Authorization='tma '+tg.initData;else if(window.LOCAL_DEV_AUTH)headers['X-Dev-User']=String(window.LOCAL_DEV_USER||'1');const res=await fetch(`/api/v1/expenses/export?period=${period}${walletId?'&wallet_id='+encodeURIComponent(walletId):''}${groupId?'&group_id='+encodeURIComponent(groupId):''}`,{headers});if(!res.ok){const err=await res.json().catch(()=>({}));throw new Error(err.detail||`HTTP ${res.status}`);}const blob=await res.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`expenses_${period}.csv`;a.click();URL.revokeObjectURL(url);}
   async function renderRequests(){
-    header('Заявки','OPERATIONS / REQUEST QUEUE');const limit=50,pOffset=Number(state.data.payoutOffset||0),eOffset=Number(state.data.expenseRequestOffset||0);
-    const [p,e,pc,ec]=await Promise.all([api(`/api/v1/requests/payouts?limit=${limit}&offset=${pOffset}`),api(`/api/v1/requests/expenses?limit=${limit}&offset=${eOffset}`),api('/api/v1/requests/payouts/count'),api('/api/v1/requests/expenses/count')]);
-    state.data.payouts=p;state.data.expenseRequests=e;const pTotal=Number(pc.total||0),eTotal=Number(ec.total||0);
+    header('Заявки','OPERATIONS / REQUEST QUEUE');const limit=50;let pOffset=Number(state.data.payoutOffset||0),eOffset=Number(state.data.expenseRequestOffset||0);
+    let [p,e,pc,ec]=await Promise.all([api(`/api/v1/requests/payouts?limit=${limit}&offset=${pOffset}`),api(`/api/v1/requests/expenses?limit=${limit}&offset=${eOffset}`),api('/api/v1/requests/payouts/count'),api('/api/v1/requests/expenses/count')]);
+    const pTotal=Number(pc.total||0),eTotal=Number(ec.total||0);
+    const safePayoutOffset=pTotal?Math.min(pOffset,Math.floor((pTotal-1)/limit)*limit):0;
+    const safeExpenseOffset=eTotal?Math.min(eOffset,Math.floor((eTotal-1)/limit)*limit):0;
+    if(safePayoutOffset!==pOffset||safeExpenseOffset!==eOffset){
+      pOffset=safePayoutOffset;eOffset=safeExpenseOffset;
+      state.data.payoutOffset=pOffset;state.data.expenseRequestOffset=eOffset;
+      [p,e]=await Promise.all([api(`/api/v1/requests/payouts?limit=${limit}&offset=${pOffset}`),api(`/api/v1/requests/expenses?limit=${limit}&offset=${eOffset}`)]);
+    }
+    state.data.payouts=p;state.data.expenseRequests=e;
     const payoutTable=p.length?`<div class="table-wrap"><table><thead><tr><th>№</th><th>ГРУППА</th><th>ПОЛЬЗОВАТЕЛЬ</th><th>СУММА</th><th>НАЗНАЧЕНИЕ</th><th>СТАТУС</th><th>ДЕЙСТВИЯ</th></tr></thead><tbody>${p.map(r=>`<tr><td class="mono">#${r.id}</td><td>${esc(r.source_chat_title||r.source_chat_id)}</td><td>${esc(r.requester_name||'—')}</td><td class="mono">${fmt(r.amount)} USDT</td><td>${esc(r.purpose)}</td><td>${r.status==='paid'&&r.has_screenshot&&!r.tx_hash?'<span class="status paid">Оплачена · вручную</span>':status(r.status)}</td><td>${['pending','delivery_failed'].includes(r.status)?`<button class="btn small" data-payout="confirm" data-id="${r.id}">Начать оплату</button><button class="btn small danger" data-payout="cancel" data-id="${r.id}">Отмена</button>`:r.status==='awaiting_confirmation'?`<button class="btn small primary" data-payout="paid" data-id="${r.id}">Подтвердить по TXID</button><button class="btn small" data-payout-proof-upload="${r.id}">Подтвердить фото</button>`:r.status==='paid'&&r.has_screenshot?`<button class="btn small" data-payout-proof-view="${r.id}">Открыть подтверждение</button>`:'—'}</td></tr>`).join('')}</tbody></table></div>`:empty('Заявок на выплату нет');
     const expenseTable=e.length?`<div class="table-wrap"><table><thead><tr><th>№</th><th>ГРУППА</th><th>АВТОР</th><th>СУММА</th><th>ОПИСАНИЕ</th><th>ФОТО</th><th>СТАТУС</th><th>ДЕЙСТВИЯ</th></tr></thead><tbody>${e.map(r=>`<tr><td class="mono">#${r.id}</td><td class="mono">${esc(r.group_id)}</td><td>${esc(r.requester_name)}</td><td class="mono">${fmt(r.amount)} USDT</td><td>${esc(r.note)}</td><td>${r.has_screenshot?`<button class="btn small" data-receipt="${r.id}">Открыть</button>`:'—'}</td><td>${status(r.status)}</td><td>${['pending','delivery_failed'].includes(r.status)?`<button class="btn small primary" data-expense-decision="approve" data-id="${r.id}" data-group="${r.group_id}">Одобрить</button><button class="btn small danger" data-expense-decision="reject" data-id="${r.id}">Отклонить</button>`:'—'}</td></tr>`).join('')}</tbody></table></div>`:empty('Заявок на расход нет');
     const pp=Math.max(1,Math.ceil(pTotal/limit)),ep=Math.max(1,Math.ceil(eTotal/limit));
