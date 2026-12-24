@@ -67,7 +67,11 @@ def backup_database() -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / f"{DB_PATH.stem}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S_%f')}.sqlite3"
     src = sqlite3.connect(database_read_uri(), uri=True, timeout=15)
-    dst = sqlite3.connect(str(target), timeout=15)
+    try:
+        dst = sqlite3.connect(str(target), timeout=15)
+    except Exception:
+        src.close()
+        raise
     backup_error=None
     try:
         src.backup(dst)
