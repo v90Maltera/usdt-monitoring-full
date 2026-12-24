@@ -15,16 +15,27 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def online_backup(source: Path, destination: Path) -> None:
+    if destination.exists():
+        raise FileExistsError(f"Backup destination already exists: {destination}")
     src = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=15)
     dst = sqlite3.connect(destination, timeout=15)
+    backup_error = None
     try:
         src.backup(dst)
         integrity = dst.execute("PRAGMA integrity_check").fetchone()[0]
         if integrity != "ok":
             raise RuntimeError(f"Backup integrity check failed: {integrity}")
+    except Exception as exc:
+        backup_error = exc
     finally:
         dst.close()
         src.close()
+    if backup_error is not None:
+        try:
+            destination.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise backup_error
     if sys.platform != "win32":
         destination.chmod(0o600)
 
