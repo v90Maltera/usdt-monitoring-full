@@ -2626,7 +2626,7 @@ async def monitor_loop(bot: Bot):
                             transfers = payload.get("data") or []
                             # API returns newest first. Keep only the configured USDT contract.
                             transfers = [item for item in transfers
-                                         if (item.get("token_info") or {}).get("address", "").lower() == USDT_CONTRACT.lower()]
+                                         if (item.get("token_info") or {}).get("address", "").strip() == USDT_CONTRACT]
                             if not transfers:
                                 balance = await get_usdt_balance(session, wallet["address"])
                                 save_wallet_balance(wallet["id"], balance)
@@ -2682,7 +2682,7 @@ async def monitor_loop(bot: Bot):
                                             if existing is None or int(existing["notified"] or 0) == 1:
                                                 continue
 
-                                    incoming = to_addr.lower() == wallet["address"].lower()
+                                    incoming = to_addr.strip() == wallet["address"].strip()
                                     direction = "📥 ПОСТУПЛЕНИЕ USDT" if incoming else "📤 ИСХОДЯЩИЙ ПЕРЕВОД USDT"
                                     sign = "+" if incoming else "−"
                                     try:
