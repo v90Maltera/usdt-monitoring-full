@@ -366,6 +366,7 @@ def member_group_data(
     with connect() as con:
         wallets=[dict(r) for r in con.execute('SELECT id,name,address,blockchain_balance,balance_updated_at FROM wallets WHERE group_id=? ORDER BY id',(group_id,))]
         if wallet_id is not None and not any(int(w['id'])==wallet_id for w in wallets): raise HTTPException(404,'Wallet not found in this group')
+        wallet_balance_total=sum((Decimal(str(w.get('blockchain_balance') or '0')) for w in wallets),Decimal('0'))
         transactions=[]; expenses=[]; transaction_total=0; expense_total=0
         if table_exists(con,'transactions'):
             tx_where='w.group_id=?'; tx_params=[group_id]
@@ -376,7 +377,7 @@ def member_group_data(
             ex_where='e.group_id=?'; ex_params=[group_id]
             expense_total=int(con.execute('SELECT COUNT(*) FROM expenses e WHERE '+ex_where,tuple(ex_params)).fetchone()[0])
             expenses=[dict(r) for r in con.execute('SELECT e.*,w.name AS wallet_name FROM expenses e LEFT JOIN wallets w ON w.id=e.wallet_id WHERE '+ex_where+' ORDER BY e.created_at DESC,e.id DESC LIMIT ? OFFSET ?',tuple(ex_params+[expenses_limit,expenses_offset]))]
-        return {'wallets':wallets,'transactions':transactions,'expenses':expenses,'transaction_total':transaction_total,'expense_total':expense_total,'transactions_limit':transactions_limit,'transactions_offset':transactions_offset,'expenses_limit':expenses_limit,'expenses_offset':expenses_offset}
+        return {'wallets':wallets,'wallet_balance_total':format(wallet_balance_total,'f'),'transactions':transactions,'expenses':expenses,'transaction_total':transaction_total,'expense_total':expense_total,'transactions_limit':transactions_limit,'transactions_offset':transactions_offset,'expenses_limit':expenses_limit,'expenses_offset':expenses_offset}
 
 @app.get('/api/v1/member/group-expense-requests')
 def member_group_expense_requests(
