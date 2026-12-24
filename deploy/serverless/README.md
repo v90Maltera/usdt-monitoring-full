@@ -1,5 +1,9 @@
 # USDT MONITORING — запуск без VPS (Vercel + Supabase Free)
 
+## Проверки
+
+Автоматические проверки и незакрытые live-тесты перечислены в [TEST_REPORT.md](TEST_REPORT.md). CI зелёный, но подключение к реальному Supabase/Vercel/Telegram/TRON ещё не выполнялось.
+
 ## Архитектура
 
 - **Vercel Hobby** — FastAPI API, Telegram webhook и Mini App из папки `web/`. Бесплатный Hobby разрешён только для личного некоммерческого использования.
