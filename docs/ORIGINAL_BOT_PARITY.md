@@ -9,7 +9,7 @@ Source of truth: `bot/botTTT_ux_update.py` in this repository. This is an implem
 | `/start`, `/app` | Telegram Mini App launch and authenticated session | Present |
 | `/registergroup`, `my_chat_member` | Group registry in `bot_groups`; admin Groups screen | Present |
 | `/help` | Role-specific in-app help screen with original bot command reference | Present |
-| Admin menu / `/menu` | Admin navigation: overview, wallets, groups, transactions, expenses, reports, requests | Present |
+| Admin menu / `/menu` | Admin navigation: overview, wallets, groups, paginated transactions, expenses, reports and paginated request queues | Present |
 | `/addwallet` | Admin wallet create modal + API | Present |
 | `/wallets` | Admin Wallets screen | Present |
 | `/delwallet` | Admin delete wallet with history protection | Present |
@@ -56,6 +56,7 @@ Source of truth: `bot/botTTT_ux_update.py` in this repository. This is an implem
 - Group expense totals use Python `Decimal` arithmetic rather than SQLite `REAL`, avoiding binary floating-point rounding.
 - Member group balance can be refreshed per wallet; transaction history is filtered server-side by wallet and paginated; group expenses and group expense requests have pagination.
 - Admin expense journal filters by group, wallet and 24h/7d/30d/all period, with 50-row pagination, filtered counts and a group → wallet drill-down.
+- Admin transaction history and payout/expense request queues now use 50-row pages with server-side totals.
 - Added member group expense-request history, per-wallet balance refresh with membership enforcement, and role-specific in-app help plus form cancellation.
 - Legacy payout screenshot confirmation is restored as manual/unverified proof, stored privately and visible only to the requester/admin; TXID-based payment verification remains separate.
 - GitHub Actions CI checks Python compilation, frontend JavaScript syntax and pytest integration tests.
