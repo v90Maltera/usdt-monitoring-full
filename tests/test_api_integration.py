@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import time
+from contextlib import contextmanager
 from urllib.parse import urlencode
 import sys
 from pathlib import Path
@@ -58,7 +59,7 @@ def make_database(path: Path):
 def load_app(monkeypatch, db_path: Path):
     monkeypatch.setenv('DB_PATH', str(db_path))
     monkeypatch.setenv('BOT_TOKEN', '')
-    monkeypatch.setenv('ADMIN_IDS', '999')
+    monkeypatch.setenv('ADMIN_IDS', '999,998')
     monkeypatch.setenv('LOCAL_DEV_AUTH', 'true')
     monkeypatch.setenv('CORS_ORIGINS', 'http://127.0.0.1')
     spec = importlib.util.spec_from_file_location('usdt_monitoring_test_app', ROOT / 'app' / 'main.py')
@@ -84,7 +85,10 @@ def test_full_api_flow(tmp_path, monkeypatch):
     assert client.get('/').status_code == 200
     assert client.get('/app.js').status_code == 200
     assert client.get('/styles.css').status_code == 200
-    assert 'window.LOCAL_DEV_AUTH = true' in client.get('/dev-config.js').text
+    dev_config = client.get('/dev-config.js?dev_user=1001').text
+    assert 'window.LOCAL_DEV_AUTH = true' in dev_config
+    assert 'requestedDevUser' in dev_config
+    assert client.get('/api/v1/auth/me', headers={'X-Dev-User':'1000'}).json()['role'] == 'member'
     assert client.get('/api/v1/overview', headers=admin_headers).json()['counts']['wallets'] == 1
     assert client.get('/api/v1/member/groups', headers={'X-Dev-User':'1000'}).json()[0]['chat_id'] == -100123
     assert client.get('/api/v1/member/group-data?group_id=-100123', headers={'X-Dev-User':'1000'}).status_code == 200
@@ -251,6 +255,12 @@ def test_member_scope_and_request_creation(tmp_path, monkeypatch):
     refreshed = client.post('/api/v1/member/wallets/1/refresh', headers=member_headers)
     assert refreshed.status_code == 200 and refreshed.json()['balance'] == '10'
     assert client.post('/api/v1/member/wallets/1/refresh', headers=other_headers).status_code == 403
+    with sqlite3.connect(db_path) as con:
+        con.execute("UPDATE wallets SET blockchain_balance='0.1' WHERE id=1")
+        con.execute(
+            "INSERT INTO wallets(name,address,added_at,group_id,blockchain_balance) VALUES(?,?,?,?,?)",
+            ('Second wallet', tron_address(202), 1, -100123, '0.2'),
+        )
 
     payout = client.post('/api/v1/requests/payouts', headers=member_headers, json={
         'group_id': -100123, 'wallet_address': tron_address(101), 'amount': '2.5', 'purpose': 'Member request'
@@ -264,13 +274,50 @@ def test_member_scope_and_request_creation(tmp_path, monkeypatch):
     payout_id = payout.json()['id']
     assert client.post(f'/api/v1/requests/payouts/{payout_id}/status', headers=admin_headers, json={'status':'awaiting_confirmation'}).status_code == 200
     proof_png = b'\x89PNG\r\n\x1a\n' + b'manual-proof'
+    other_admin_headers = {'X-Dev-User':'998'}
+    assert client.post(f'/api/v1/requests/payouts/{payout_id}/proof', headers=other_admin_headers,
+                       files={'screenshot':('proof.png',io.BytesIO(proof_png),'image/png')}).status_code == 409
+    assert client.post(f'/api/v1/requests/payouts/{payout_id}/status', headers=other_admin_headers,
+                       json={'status':'paid','tx_hash':'a'*64}).status_code == 409
     manual_paid = client.post(f'/api/v1/requests/payouts/{payout_id}/proof', headers=admin_headers,
                               files={'screenshot':('proof.png',io.BytesIO(proof_png),'image/png')})
     assert manual_paid.status_code == 200 and manual_paid.json()['status'] == 'paid'
     assert manual_paid.json()['group_notification_sent'] is True
     assert manual_paid.json()['tx_hash'] is None
+    assert manual_paid.json()['screenshot_file_id'].startswith('local:')
+    assert manual_paid.json()['screenshot_file_id'].split(':',1)[1].startswith(f'{payout_id}-')
+    assert module.payout_has_proof({'id':payout_id,'screenshot_file_id':manual_paid.json()['screenshot_file_id']}) is True
+    assert module.payout_has_proof({'id':payout_id,'screenshot_file_id':'local:missing.png'}) is False
     assert client.get(f'/api/v1/requests/payouts/{payout_id}/proof', headers=member_headers).content == proof_png
+    assert client.get(f'/api/v1/requests/payouts/{payout_id}/proof', headers=other_headers).status_code == 403
     assert client.get('/api/v1/requests/payouts', headers=admin_headers).json()[0]['has_screenshot'] is True
+
+    # A failed DB commit must not leave a private proof file without a DB reference.
+    second_payout = client.post('/api/v1/requests/payouts', headers=member_headers, json={
+        'group_id': -100123, 'wallet_address': tron_address(102), 'amount': '3.5', 'purpose': 'Cleanup regression'
+    })
+    second_id = second_payout.json()['id']
+    assert client.post(f'/api/v1/requests/payouts/{second_id}/status', headers=admin_headers,
+                       json={'status':'awaiting_confirmation'}).status_code == 200
+    original_write_connect = module.write_connect
+    @contextmanager
+    def fail_write_connect():
+        raise RuntimeError('simulated database failure')
+        yield
+    module.write_connect = fail_write_connect
+    try:
+        try:
+            client.post(f'/api/v1/requests/payouts/{second_id}/proof', headers=admin_headers,
+                        files={'screenshot':('orphan.png',io.BytesIO(proof_png),'image/png')})
+        except RuntimeError:
+            pass
+        else:
+            assert False, 'Expected simulated database failure'
+    finally:
+        module.write_connect = original_write_connect
+    assert not list(module.PAYOUT_PROOFS_DIR.glob(f'{second_id}-*.png'))
+    assert not (module.PAYOUT_PROOFS_DIR / f'{second_id}.png').exists()
+
     expense = client.post('/api/v1/requests/expenses', headers=member_headers, data={
         'group_id': '-100123', 'amount': '1.25', 'note': 'Member expense'
     })
@@ -280,11 +327,16 @@ def test_member_scope_and_request_creation(tmp_path, monkeypatch):
     assert group_requests.json()['items'][0]['note'] == 'Member expense'
     group_data = client.get('/api/v1/member/group-data?group_id=-100123&transactions_limit=1&expenses_limit=1', headers=member_headers)
     assert group_data.status_code == 200 and group_data.json()['transaction_total'] == 1
+    assert group_data.json()['wallet_balance_total'] == '0.3'
     assert group_data.json()['expense_total'] == 0
 
     own = client.get('/api/v1/member/requests', headers=member_headers).json()
     other = client.get('/api/v1/member/requests', headers=other_headers).json()
-    assert len(own['payouts']) == 1 and len(own['expenses']) == 1
+    assert len(own['payouts']) == 2 and len(own['expenses']) == 1
+    assert 'confirmation_admin_id' not in own['payouts'][0]
+    assert 'screenshot_file_id' not in own['payouts'][0]
+    assert 'admin_message_ids' not in own['expenses'][0]
+    assert 'screenshot_file_id' not in own['expenses'][0]
     assert other['payouts'] == [] and other['expenses'] == []
 
 
@@ -313,7 +365,7 @@ def test_expense_reports_export_and_safe_delete(tmp_path, monkeypatch):
     admin_headers = {'X-Dev-User': '999'}
 
     created = client.post('/api/v1/admin/expenses', headers=admin_headers, json={
-        'wallet_id': 1, 'amount': '3.75', 'note': 'Report test'
+        'wallet_id': 1, 'amount': '3.75', 'note': '=1+1'
     })
     assert created.status_code == 201
     expense_id = created.json()['id']
@@ -333,7 +385,7 @@ def test_expense_reports_export_and_safe_delete(tmp_path, monkeypatch):
     export = client.get('/api/v1/expenses/export?period=all', headers=admin_headers)
     assert export.status_code == 200
     assert export.headers['content-type'].startswith('text/csv')
-    assert 'Report test' in export.text
+    assert "'=1+1" in export.text
 
     member = client.get('/api/v1/expenses/report?period=all', headers={'X-Dev-User':'1000'})
     assert member.status_code == 403
@@ -363,3 +415,108 @@ def test_manual_balance_refresh_uses_trongrid_and_updates_only_successful_wallet
     assert response.json()['items'][0]['balance'] == '10'
     assert client.get('/api/v1/wallets', headers={'X-Dev-User':'999'}).json()[0]['blockchain_balance'] == '10'
     assert list((tmp_path / 'backups').glob('*.sqlite3'))
+
+def test_read_only_database_preflight(tmp_path):
+    import json
+    import subprocess
+
+    db_path = tmp_path / 'majestic_usdt.sqlite3'
+    make_database(db_path)
+    before = db_path.stat().st_size
+    result = subprocess.run(
+        [sys.executable, str(ROOT / 'deploy' / 'preflight.py'), '--db', str(db_path)],
+        check=True, capture_output=True, text=True,
+    )
+    report = json.loads(result.stdout)
+    assert report['status'] == 'pass'
+    assert report['read_only'] is True
+    assert report['integrity_check'] == 'ok'
+    assert report['row_counts']['wallets'] == 1
+    assert db_path.stat().st_size == before
+
+    incomplete = tmp_path / 'incomplete.sqlite3'
+    with sqlite3.connect(incomplete) as con:
+        con.execute('CREATE TABLE wallets (id INTEGER PRIMARY KEY)')
+    failed = subprocess.run(
+        [sys.executable, str(ROOT / 'deploy' / 'preflight.py'), '--db', str(incomplete)],
+        capture_output=True, text=True,
+    )
+    failed_report = json.loads(failed.stdout)
+    assert failed.returncode == 2
+    assert failed_report['status'] == 'fail'
+    assert 'bot_groups' in failed_report['missing_tables']
+    assert failed_report['missing_columns']['wallets']
+
+def test_backup_first_sqlite_migration_without_starting_bot(tmp_path):
+    import json
+    import subprocess
+
+    db_path = tmp_path / 'majestic_usdt.sqlite3'
+    make_database(db_path)
+    # Simulate a pre-existing table missing columns added by newer bot versions.
+    with sqlite3.connect(db_path) as legacy:
+        legacy.execute(
+            "INSERT INTO expense_requests(group_id,requester_id,requester_name,amount,note,status,created_at) "
+            "VALUES(-100123,1001,'Legacy member','1.5','Keep this request','pending',123)"
+        )
+        for column in ('admin_message_ids', 'screenshot_file_id', 'wallet_id'):
+            legacy.execute(f'ALTER TABLE expense_requests DROP COLUMN {column}')
+        legacy.execute(
+            "CREATE TABLE transactions_legacy (id INTEGER PRIMARY KEY AUTOINCREMENT,wallet_id INTEGER NOT NULL,"
+            "txid TEXT NOT NULL,from_address TEXT NOT NULL,to_address TEXT NOT NULL,amount TEXT NOT NULL,"
+            "block_timestamp INTEGER NOT NULL,notified INTEGER NOT NULL DEFAULT 0)"
+        )
+        legacy.execute(
+            "INSERT INTO transactions_legacy(id,wallet_id,txid,from_address,to_address,amount,block_timestamp,notified) "
+            "SELECT id,wallet_id,txid,from_address,to_address,amount,block_timestamp,notified FROM transactions"
+        )
+        legacy.execute('DROP TABLE transactions')
+        legacy.execute('ALTER TABLE transactions_legacy RENAME TO transactions')
+    result = subprocess.run(
+        [sys.executable, str(ROOT / 'deploy' / 'migrate_database.py'), '--db', str(db_path)],
+        check=True, capture_output=True, text=True,
+    )
+    report = json.loads(result.stdout)
+    assert report['status'] == 'pass'
+    assert report['migration_applied'] is True
+    backup = Path(report['migration_backup'])
+    assert backup.is_file()
+    with sqlite3.connect(db_path) as migrated, sqlite3.connect(backup) as saved:
+        expense_columns = {row[1] for row in migrated.execute('PRAGMA table_info(expense_requests)')}
+        assert {'admin_message_ids','screenshot_file_id','wallet_id'} <= expense_columns
+        legacy_request = migrated.execute('SELECT requester_id,amount,note FROM expense_requests').fetchone()
+        assert tuple(legacy_request) == (1001,'1.5','Keep this request')
+        assert migrated.execute('SELECT COUNT(*) FROM wallets').fetchone()[0] == 1
+        assert saved.execute('SELECT COUNT(*) FROM wallets').fetchone()[0] == 1
+        assert migrated.execute('SELECT COUNT(*) FROM transactions').fetchone()[0] == 1
+        assert migrated.execute('SELECT event_key FROM transactions').fetchone()[0] == 'legacy:1'
+        assert saved.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+
+def test_read_only_database_uri_supports_paths_with_spaces(tmp_path, monkeypatch):
+    folder = tmp_path / 'database folder with spaces'
+    folder.mkdir()
+    db_path = folder / 'majestic usdt.sqlite3'
+    make_database(db_path)
+    module = load_app(monkeypatch, db_path)
+    client = TestClient(module.app, base_url='http://127.0.0.1')
+    assert client.get('/health').json()['integrity_check'] == 'ok'
+    created = client.post('/api/v1/admin/expenses', headers={'X-Dev-User':'999'}, json={
+        'wallet_id': 1, 'amount': '1.25', 'note': 'Space path backup check'
+    })
+    assert created.status_code == 201
+    assert list((folder / 'backups').glob('majestic usdt_*.sqlite3'))
+
+def test_migration_refuses_empty_sqlite_database(tmp_path):
+    import subprocess
+
+    empty = tmp_path / 'empty.sqlite3'
+    empty.touch()
+    result = subprocess.run(
+        [sys.executable, str(ROOT / 'deploy' / 'migrate_database.py'), '--db', str(empty)],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 2
+    assert 'missing core tables' in result.stdout
+    assert empty.stat().st_size == 0
+    assert not list(tmp_path.glob('empty.before-migration-*.sqlite3'))
+

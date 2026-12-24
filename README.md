@@ -26,6 +26,8 @@
 
 ```powershell
 python deploy\copy_database.py "C:\путь\к\majestic_usdt.sqlite3" ".\data\majestic_usdt.sqlite3"
+python deploy\migrate_database.py --db ".\data\majestic_usdt.sqlite3"
+python deploy\preflight.py --db ".\data\majestic_usdt.sqlite3"
 Copy-Item .env.example .env
 notepad .env
 ```
@@ -50,7 +52,7 @@ LOCAL_DEV_AUTH=true
 .\START-LOCAL.ps1
 ```
 
-Открой `http://127.0.0.1:8000/` для локального просмотра интерфейса и `/health` для проверки API. На localhost можно включить `LOCAL_DEV_AUTH=true`: dev-идентификация автоматически включается только для loopback host и никогда не принимается с публичного домена. Для реального использования открой Mini App через Telegram Web App, авторизация основана на подписанном Telegram `initData`.
+Открой `http://127.0.0.1:8000/` для локального просмотра интерфейса и `/health` для проверки API. На localhost можно включить `LOCAL_DEV_AUTH=true`: dev-идентификация автоматически включается только для loopback host и никогда не принимается с публичного домена. Для проверки интерфейса от имени участника открой `http://127.0.0.1:8000/?dev_user=TELEGRAM_ID` (подставь Telegram ID участника); сервер всё равно проверяет его членство через Bot API. Для реального использования открой Mini App через Telegram Web App, авторизация основана на подписанном Telegram `initData`. Для временного Telegram-теста без собственного домена установи `cloudflared`, оставь API запущенным и во втором окне PowerShell выполни `.\START-TUNNEL.ps1`. Возьми HTTPS-адрес `trycloudflare.com`, укажи его в `WEBAPP_URL` и BotFather, поставь `LOCAL_DEV_AUTH=false`, перезапусти API и бота. Не публикуй локальный dev-auth через туннель.
 
 ## Подключение обновлённого Telegram-бота
 
@@ -120,18 +122,20 @@ sudo bash deploy/ubuntu-install.sh
 3. Сделай online-backup старой БД в новое расположение, не удаляя оригинал:
 
 ```bash
-python3 deploy/copy_database.py /root/bot/majestic_usdt.sqlite3 /opt/usdt-monitoring/data/majestic_usdt.sqlite3
+sudo python3 /opt/usdt-monitoring/deploy/copy_database.py /root/bot/majestic_usdt.sqlite3 /opt/usdt-monitoring/data/majestic_usdt.sqlite3
 chown -R usdtmonitor:usdtmonitor /opt/usdt-monitoring/data
 chmod 600 /opt/usdt-monitoring/data/majestic_usdt.sqlite3
 ```
 
 4. Отредактируй `.env`: укажи `DB_PATH=/opt/usdt-monitoring/data/majestic_usdt.sqlite3`, `BOT_TOKEN`, `ADMIN_IDS`, `WEBAPP_URL=https://твой-домен/`, `TRONGRID_API_KEY`, `POLL_SECONDS=30`, `BACKUP_KEEP=100`, `LOCAL_DEV_AUTH=false`. Убедись, что файл `.env` доступен только владельцу.
-5. Запусти службы:
+5. Примени аддитивные миграции к копии БД без запуска polling и без обращения к Telegram:
 
 ```bash
 sudo nano /opt/usdt-monitoring/.env
-sudo systemctl start usdt-monitoring-api
+sudo -u usdtmonitor /opt/usdt-monitoring/.venv/bin/python /opt/usdt-monitoring/deploy/migrate_database.py --db /opt/usdt-monitoring/data/majestic_usdt.sqlite3
+sudo -u usdtmonitor /opt/usdt-monitoring/.venv/bin/python /opt/usdt-monitoring/deploy/preflight.py --db /opt/usdt-monitoring/data/majestic_usdt.sqlite3
 sudo systemctl start usdt-monitoring-bot
+sudo systemctl start usdt-monitoring-api
 sudo systemctl status usdt-monitoring-api usdt-monitoring-bot
 ```
 

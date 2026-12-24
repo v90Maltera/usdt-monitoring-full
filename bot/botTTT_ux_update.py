@@ -57,7 +57,10 @@ class AdminFlow(StatesGroup):
     expense_note = State()
 
 def db():
-    conn = sqlite3.connect(DB_PATH)
+    # API and the single TRON watcher share this SQLite file; wait for short
+    # transactions instead of failing immediately when the other process writes.
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.execute("PRAGMA busy_timeout=15000")
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -120,10 +123,24 @@ def init_db():
             admin_message_ids TEXT NOT NULL DEFAULT ''
         )""")
         request_columns = {row[1] for row in c.execute("PRAGMA table_info(expense_requests)").fetchall()}
-        if "wallet_id" not in request_columns:
-            c.execute("ALTER TABLE expense_requests ADD COLUMN wallet_id INTEGER")
-        if "screenshot_file_id" not in request_columns:
-            c.execute("ALTER TABLE expense_requests ADD COLUMN screenshot_file_id TEXT")
+        request_migrations = {
+            "group_id": "INTEGER",
+            "requester_id": "INTEGER",
+            "requester_name": "TEXT NOT NULL DEFAULT ''",
+            "amount": "TEXT NOT NULL DEFAULT '0'",
+            "note": "TEXT NOT NULL DEFAULT ''",
+            "wallet_id": "INTEGER",
+            "screenshot_file_id": "TEXT",
+            "status": "TEXT NOT NULL DEFAULT 'pending'",
+            "created_at": "INTEGER NOT NULL DEFAULT 0",
+            "decided_at": "INTEGER",
+            "decided_by": "INTEGER",
+            "expense_id": "INTEGER",
+            "admin_message_ids": "TEXT NOT NULL DEFAULT ''",
+        }
+        for column, definition in request_migrations.items():
+            if column not in request_columns:
+                c.execute(f"ALTER TABLE expense_requests ADD COLUMN {column} {definition}")
         c.execute("CREATE INDEX IF NOT EXISTS idx_expense_requests_group_user ON expense_requests(group_id, requester_id, id)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_expenses_group_created ON expenses(group_id, created_at)")
         c.execute("""CREATE TABLE IF NOT EXISTS payout_requests (
@@ -189,6 +206,30 @@ def init_db():
             notified INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY(wallet_id) REFERENCES wallets(id)
         )""")
+        transaction_columns = {row[1] for row in c.execute("PRAGMA table_info(transactions)").fetchall()}
+        transaction_migrations = {
+            "wallet_id": "INTEGER",
+            "txid": "TEXT NOT NULL DEFAULT ''",
+            "event_key": "TEXT",
+            "from_address": "TEXT NOT NULL DEFAULT ''",
+            "to_address": "TEXT NOT NULL DEFAULT ''",
+            "amount": "TEXT NOT NULL DEFAULT '0'",
+            "block_timestamp": "INTEGER NOT NULL DEFAULT 0",
+            "notified": "INTEGER NOT NULL DEFAULT 0",
+        }
+        for column, definition in transaction_migrations.items():
+            if column not in transaction_columns:
+                c.execute(f"ALTER TABLE transactions ADD COLUMN {column} {definition}")
+        seen_event_keys = set()
+        for tx in c.execute("SELECT id,event_key FROM transactions ORDER BY id").fetchall():
+            event_key = str(tx["event_key"] or "")
+            if not event_key or event_key in seen_event_keys:
+                event_key = f"legacy:{int(tx['id'])}"
+                while event_key in seen_event_keys:
+                    event_key += ":duplicate"
+                c.execute("UPDATE transactions SET event_key=? WHERE id=?", (event_key, int(tx["id"])))
+            seen_event_keys.add(event_key)
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_event_key ON transactions(event_key)")
         c.execute("""CREATE TABLE IF NOT EXISTS bot_groups (
             chat_id INTEGER PRIMARY KEY,
             title TEXT NOT NULL DEFAULT '',
@@ -1743,7 +1784,7 @@ async def show_wallet_history(message: Message, wallet_id: int, edit: bool = Fal
     else:
         lines=[f"📊 <b>ИСТОРИЯ ПЕРЕВОДОВ · {esc(wallet['name'])}</b>"]
         for tx in rows:
-            incoming=str(tx["to_address"]).lower()==str(tx["wallet_address"]).lower()
+            incoming=str(tx["to_address"]).strip()==str(tx["wallet_address"]).strip()
             sign="+" if incoming else "−"; label="📥 Поступление" if incoming else "📤 Списание"
             lines.append(f"\n{label}: <b>{sign}{money(Decimal(str(tx['amount'])))} USDT</b>\n{fmt_time(tx['block_timestamp'])}\n🔗 {explorer(tx['txid'])}")
         text="\n".join(lines)
@@ -1928,7 +1969,7 @@ async def cmd_transactions(message: Message):
         return
     lines = [panel_text("Последние переводы USDT", f"Показаны последние {len(rows)} операций"), ""]
     for r in rows:
-        sign = "+" if r["to_address"].lower() == wallets_address(r["wallet_id"]).lower() else "−"
+        sign = "+" if r["to_address"].strip() == wallets_address(r["wallet_id"]).strip() else "−"
         lines.append(f"• {r['name']}: {sign}{r['amount']} USDT\n  {fmt_time(r['block_timestamp'])}\n  {explorer(r['txid'])}")
     await message.answer("\n".join(lines), reply_markup=admin_home_keyboard(), disable_web_page_preview=True)
 
@@ -2427,7 +2468,7 @@ async def payout_callback(callback: CallbackQuery, bot: Bot):
             else:
                 lines = ["🧾 <b>ПОСЛЕДНИЕ ПЕРЕВОДЫ USDT</b>"]
                 for tx in tx_rows:
-                    sign = "+" if tx["to_address"].lower() == wallets_address(tx["wallet_id"]).lower() else "−"
+                    sign = "+" if tx["to_address"].strip() == wallets_address(tx["wallet_id"]).strip() else "−"
                     lines.append(f"• {esc(str(tx['name']))}: {sign}{tx['amount']} USDT\n  {fmt_time(tx['block_timestamp'])}\n  {explorer(tx['txid'])}")
                 history_text = "\n".join(lines)
             await callback.message.answer(history_text, disable_web_page_preview=True)
@@ -2609,7 +2650,7 @@ async def monitor_loop(bot: Bot):
                             transfers = payload.get("data") or []
                             # API returns newest first. Keep only the configured USDT contract.
                             transfers = [item for item in transfers
-                                         if (item.get("token_info") or {}).get("address", "").lower() == USDT_CONTRACT.lower()]
+                                         if (item.get("token_info") or {}).get("address", "").strip() == USDT_CONTRACT]
                             if not transfers:
                                 balance = await get_usdt_balance(session, wallet["address"])
                                 save_wallet_balance(wallet["id"], balance)
@@ -2665,7 +2706,7 @@ async def monitor_loop(bot: Bot):
                                             if existing is None or int(existing["notified"] or 0) == 1:
                                                 continue
 
-                                    incoming = to_addr.lower() == wallet["address"].lower()
+                                    incoming = to_addr.strip() == wallet["address"].strip()
                                     direction = "📥 ПОСТУПЛЕНИЕ USDT" if incoming else "📤 ИСХОДЯЩИЙ ПЕРЕВОД USDT"
                                     sign = "+" if incoming else "−"
                                     try:

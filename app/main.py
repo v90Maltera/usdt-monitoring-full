@@ -31,10 +31,15 @@ origins = [x.strip() for x in os.getenv('CORS_ORIGINS', 'http://localhost:5173')
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True, allow_methods=['GET','POST','PATCH','DELETE','OPTIONS'], allow_headers=['*'])
 
 
+def database_read_uri() -> str:
+    # Convert Windows paths and paths containing spaces or URI characters safely.
+    return DB_PATH.expanduser().resolve().as_uri() + '?mode=ro'
+
+
 def connect() -> sqlite3.Connection:
     if not DB_PATH.is_file():
         raise HTTPException(503, f'Database file not found: {DB_PATH}. Copy the existing majestic_usdt.sqlite3; do not start with an empty database.')
-    con = sqlite3.connect(f'file:{DB_PATH}?mode=ro', uri=True, timeout=10)
+    con = sqlite3.connect(database_read_uri(), uri=True, timeout=10)
     con.row_factory = sqlite3.Row
     con.execute('PRAGMA query_only=ON')
     return con
@@ -61,10 +66,29 @@ def backup_database() -> Path:
     folder = APP_DIR / 'backups'
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / f"{DB_PATH.stem}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S_%f')}.sqlite3"
-    src = sqlite3.connect(f'file:{DB_PATH}?mode=ro', uri=True)
-    dst = sqlite3.connect(str(target))
-    try: src.backup(dst)
-    finally: dst.close(); src.close()
+    src = sqlite3.connect(database_read_uri(), uri=True, timeout=15)
+    try:
+        dst = sqlite3.connect(str(target), timeout=15)
+    except Exception:
+        src.close()
+        raise
+    backup_error=None
+    try:
+        src.backup(dst)
+        integrity=dst.execute('PRAGMA integrity_check').fetchone()[0]
+        if integrity!='ok': raise RuntimeError(f'Backup integrity check failed: {integrity}')
+    except Exception as exc:
+        backup_error=exc
+    finally:
+        dst.close()
+        src.close()
+    if backup_error is not None:
+        try: target.unlink(missing_ok=True)
+        except OSError: pass
+        raise backup_error
+    if os.name!='nt':
+        try: target.chmod(0o600)
+        except OSError: pass
     old_backups=sorted(folder.glob(f'{DB_PATH.stem}_*.sqlite3'),key=lambda item:item.stat().st_mtime,reverse=True)
     for old in old_backups[BACKUP_KEEP:]:
         try: old.unlink()
@@ -224,7 +248,11 @@ def dev_config(request: Request):
     peer = request.client.host if request.client else ''
     enabled = LOCAL_DEV_AUTH and host in {'localhost','127.0.0.1','::1'} and peer in {'127.0.0.1','::1','testclient'}
     dev_user = min(ADMIN_IDS) if ADMIN_IDS else 1
-    body = f'window.LOCAL_DEV_AUTH = {str(enabled).lower()}; window.LOCAL_DEV_USER = {dev_user};'
+    body = (
+        f'window.LOCAL_DEV_AUTH = {str(enabled).lower()}; '
+        f'const requestedDevUser = Number(new URLSearchParams(window.location.search).get("dev_user")); '
+        f'window.LOCAL_DEV_USER = Number.isSafeInteger(requestedDevUser) && requestedDevUser > 0 ? requestedDevUser : {dev_user};'
+    )
     return Response(body, media_type='application/javascript', headers={'Cache-Control':'no-store'})
 
 @app.get('/health')
@@ -338,6 +366,7 @@ def member_group_data(
     with connect() as con:
         wallets=[dict(r) for r in con.execute('SELECT id,name,address,blockchain_balance,balance_updated_at FROM wallets WHERE group_id=? ORDER BY id',(group_id,))]
         if wallet_id is not None and not any(int(w['id'])==wallet_id for w in wallets): raise HTTPException(404,'Wallet not found in this group')
+        wallet_balance_total=sum((Decimal(str(w.get('blockchain_balance') or '0')) for w in wallets),Decimal('0'))
         transactions=[]; expenses=[]; transaction_total=0; expense_total=0
         if table_exists(con,'transactions'):
             tx_where='w.group_id=?'; tx_params=[group_id]
@@ -348,7 +377,7 @@ def member_group_data(
             ex_where='e.group_id=?'; ex_params=[group_id]
             expense_total=int(con.execute('SELECT COUNT(*) FROM expenses e WHERE '+ex_where,tuple(ex_params)).fetchone()[0])
             expenses=[dict(r) for r in con.execute('SELECT e.*,w.name AS wallet_name FROM expenses e LEFT JOIN wallets w ON w.id=e.wallet_id WHERE '+ex_where+' ORDER BY e.created_at DESC,e.id DESC LIMIT ? OFFSET ?',tuple(ex_params+[expenses_limit,expenses_offset]))]
-        return {'wallets':wallets,'transactions':transactions,'expenses':expenses,'transaction_total':transaction_total,'expense_total':expense_total,'transactions_limit':transactions_limit,'transactions_offset':transactions_offset,'expenses_limit':expenses_limit,'expenses_offset':expenses_offset}
+        return {'wallets':wallets,'wallet_balance_total':format(wallet_balance_total,'f'),'transactions':transactions,'expenses':expenses,'transaction_total':transaction_total,'expense_total':expense_total,'transactions_limit':transactions_limit,'transactions_offset':transactions_offset,'expenses_limit':expenses_limit,'expenses_offset':expenses_offset}
 
 @app.get('/api/v1/member/group-expense-requests')
 def member_group_expense_requests(
@@ -476,9 +505,14 @@ def export_expenses(period: str = Query('all', pattern='^(1|7|30|all)$'), group_
     output=io.StringIO()
     writer=csv.writer(output,delimiter=';')
     writer.writerow(['ID','Дата','Кошелёк','Группа','Сумма','Валюта','Категория','Назначение','Автор'])
+    def safe_csv_text(value: Any) -> str:
+        text=str(value or '')
+        if text.lstrip(' \\t\\r\\n')[:1] in {'=','+','-','@'}:
+            return "'"+text
+        return text
     for r in reversed(report['items']):
         created=datetime.fromtimestamp(int(r['created_at']),timezone.utc).astimezone().strftime('%d.%m.%Y %H:%M:%S')
-        writer.writerow([r['id'],created,r.get('wallet_name') or '',r.get('group_id') or '',str(r.get('amount') or '').replace('.',','),r.get('currency') or 'USDT',r.get('category') or '',r.get('note') or '',r.get('created_by_name') or ''])
+        writer.writerow([r['id'],created,safe_csv_text(r.get('wallet_name')),r.get('group_id') or '',str(r.get('amount') or '').replace('.',','),r.get('currency') or 'USDT',safe_csv_text(r.get('category')),safe_csv_text(r.get('note')),safe_csv_text(r.get('created_by_name'))])
     data=('\ufeff'+output.getvalue()).encode('utf-8')
     return Response(content=data,media_type='text/csv; charset=utf-8',headers={'Content-Disposition':f'attachment; filename="expenses_{period}.csv"'})
 
@@ -499,7 +533,7 @@ def get_payout_requests(limit:int=Query(100,ge=1,le=500), offset:int=Query(0,ge=
     sql+=' ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?'; params.extend([limit,offset])
     result=rows(sql,tuple(params))
     for item in result:
-        item['has_screenshot']=bool(item.get('screenshot_file_id') or local_payout_proof_for(int(item['id'])))
+        item['has_screenshot']=payout_has_proof(item)
     return result
 
 def local_receipt_for(request_id: int) -> Path | None:
@@ -508,11 +542,26 @@ def local_receipt_for(request_id: int) -> Path | None:
         if candidate.is_file(): return candidate
     return None
 
-def local_payout_proof_for(request_id: int) -> Path | None:
+def local_payout_proof_for(request_id: int, screenshot_file_id: str | None = None) -> Path | None:
+    # New uploads store a unique private filename in the DB, preventing concurrent
+    # attempts from overwriting or deleting another administrator's committed proof.
+    if screenshot_file_id and str(screenshot_file_id).startswith('local:'):
+        filename=str(screenshot_file_id)[6:]
+        candidate=PAYOUT_PROOFS_DIR / filename
+        if Path(filename).name == filename and candidate.suffix.lower() in {'.jpg','.jpeg','.png','.webp'} and candidate.is_file():
+            return candidate
+        return None
+    # Backward compatibility with proofs stored by the earlier fixed-name scheme.
     for suffix in ('.jpg','.jpeg','.png','.webp'):
         candidate = PAYOUT_PROOFS_DIR / f'{request_id}{suffix}'
         if candidate.is_file(): return candidate
     return None
+
+def payout_has_proof(item: dict) -> bool:
+    file_id=item.get('screenshot_file_id')
+    if file_id and str(file_id).startswith('local:'):
+        return local_payout_proof_for(int(item['id']),str(file_id)) is not None
+    return bool(file_id or local_payout_proof_for(int(item['id']),file_id))
 
 @app.get('/api/v1/requests/payouts/count')
 def count_payout_requests(status:str|None=None,_:dict=Depends(admin)):
@@ -537,7 +586,7 @@ def get_payout_proof(request_id: int, user: dict = Depends(current_user)):
         if not user.get('is_admin'):
             if int(row['requester_id'] or 0) != int(user['id']): raise HTTPException(403,'You can only view proof for your own payout')
             if not telegram_group_member(int(row['source_chat_id']),int(user['id'])): raise HTTPException(403,'You are not a member of this Telegram group')
-    path=local_payout_proof_for(request_id)
+    path=local_payout_proof_for(request_id,row['screenshot_file_id'])
     if path:
         media={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp'}[path.suffix.lower()]
         return FileResponse(path,media_type=media,filename=path.name,headers={'Cache-Control':'private, no-store'})
@@ -577,27 +626,36 @@ def upload_payout_proof(
         row=con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone()
         if not row: raise HTTPException(404,'Payout request not found')
         if row['status']!='awaiting_confirmation': raise HTTPException(409,'Start payment confirmation before uploading proof')
-        if row['confirmation_admin_id'] not in (None,int(user['id'])): raise HTTPException(409,'Another administrator is confirming this payout')
-    PAYOUT_PROOFS_DIR.mkdir(parents=True,exist_ok=True)
-    final_path=PAYOUT_PROOFS_DIR/f'{request_id}{suffix}'
-    temp_path=PAYOUT_PROOFS_DIR/f'{request_id}{suffix}.tmp'
+        if row['confirmation_admin_id'] is None:
+            raise HTTPException(409,'An administrator must start confirmation before uploading proof')
+        if int(row['confirmation_admin_id']) != int(user['id']):
+            raise HTTPException(409,'Only the administrator who started confirmation can upload proof')
+    unique_name=f'{request_id}-{time.time_ns()}{suffix}'
+    final_path=PAYOUT_PROOFS_DIR/unique_name
+    temp_path=PAYOUT_PROOFS_DIR/f'{unique_name}.tmp'
     try:
-        temp_path.write_bytes(image_bytes)
+        PAYOUT_PROOFS_DIR.mkdir(parents=True,exist_ok=True)
+        with temp_path.open('xb') as handle:
+            handle.write(image_bytes)
         temp_path.replace(final_path)
     except OSError as exc:
         try: temp_path.unlink(missing_ok=True)
         except OSError: pass
         raise HTTPException(507,'Could not securely store payout proof') from exc
     now=int(time.time())
-    with write_connect() as con:
-        current=con.execute('SELECT status,confirmation_admin_id FROM payout_requests WHERE id=?',(request_id,)).fetchone()
-        if not current or current['status']!='awaiting_confirmation' or current['confirmation_admin_id'] not in (None,int(user['id'])):
-            try: final_path.unlink(missing_ok=True)
-            except OSError: pass
-            raise HTTPException(409,'Payout state changed while uploading proof')
-        con.execute("UPDATE payout_requests SET status='paid',paid_at=?,screenshot_file_id=?,tx_hash=NULL,admin_id=?,confirmation_admin_id=? WHERE id=?",
-                    (now,f'local:{final_path.name}',int(user['id']),int(user['id']),request_id))
-        result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
+    try:
+        with write_connect() as con:
+            current=con.execute('SELECT status,confirmation_admin_id FROM payout_requests WHERE id=?',(request_id,)).fetchone()
+            if not current or current['status']!='awaiting_confirmation' or current['confirmation_admin_id'] is None or int(current['confirmation_admin_id']) != int(user['id']):
+                raise HTTPException(409,'Payout state changed or confirmation belongs to another administrator')
+            con.execute("UPDATE payout_requests SET status='paid',paid_at=?,screenshot_file_id=?,tx_hash=NULL,admin_id=?,confirmation_admin_id=? WHERE id=?",
+                        (now,f'local:{final_path.name}',int(user['id']),int(user['id']),request_id))
+            result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
+    except Exception:
+        # A file without a committed DB reference is an orphan; do not leave it behind.
+        try: final_path.unlink(missing_ok=True)
+        except OSError: pass
+        raise
     message=(f"✅ <b>ВЫПЛАТА ОТМЕЧЕНА ПО РУЧНОМУ ПОДТВЕРЖДЕНИЮ · #{request_id}</b>\n\n"
              f"💰 Сумма: <b>{html_escape(str(result['amount']))} USDT</b>\n"
              f"👛 Получатель: <code>{html_escape(str(result['wallet_address']))}</code>\n"
@@ -874,10 +932,12 @@ def set_payout_status(request_id: int, payload: dict = Body(...), user: dict = D
         if not re.fullmatch(r'[0-9a-f]{64}', tx):
             raise HTTPException(422,'A valid 64-character TRON transaction hash is required to confirm payment')
         with connect() as check_con:
-            require_columns(check_con,'payout_requests',{'id','status','wallet_address','amount'})
-            payout=check_con.execute('SELECT status,wallet_address,amount FROM payout_requests WHERE id=?',(request_id,)).fetchone()
+            require_columns(check_con,'payout_requests',{'id','status','wallet_address','amount','confirmation_admin_id'})
+            payout=check_con.execute('SELECT status,wallet_address,amount,confirmation_admin_id FROM payout_requests WHERE id=?',(request_id,)).fetchone()
             if not payout: raise HTTPException(404,'Request not found')
             if payout['status']!='awaiting_confirmation': raise HTTPException(409,f"Invalid transition {payout['status']} -> paid")
+            if payout['confirmation_admin_id'] is None or int(payout['confirmation_admin_id']) != int(user['id']):
+                raise HTTPException(409,'Only the administrator who started confirmation can verify this payout')
             verify_tron_payout(tx,str(payout['wallet_address']),str(payout['amount']))
     with write_connect() as con:
         require_columns(con,'payout_requests',{'id','status','admin_id','confirmation_admin_id','confirmation_started_at','paid_at','tx_hash'})
@@ -888,6 +948,8 @@ def set_payout_status(request_id: int, payload: dict = Body(...), user: dict = D
         if status=='awaiting_confirmation':
             con.execute('UPDATE payout_requests SET status=?,confirmation_admin_id=?,confirmation_started_at=?,admin_id=? WHERE id=?',(status,int(user['id']),now,int(user['id']),request_id))
         elif status=='paid':
+            if row['confirmation_admin_id'] is None or int(row['confirmation_admin_id']) != int(user['id']):
+                raise HTTPException(409,'Only the administrator who started confirmation can verify this payout')
             duplicate=con.execute("SELECT 1 FROM payout_requests WHERE lower(COALESCE(tx_hash,''))=? AND id<>? AND status='paid' LIMIT 1",(tx,request_id)).fetchone()
             if duplicate: raise HTTPException(409,'This TXID is already assigned to another paid request')
             con.execute('UPDATE payout_requests SET status=?,paid_at=?,tx_hash=?,admin_id=? WHERE id=?',(status,now,tx,int(user['id']),request_id))
@@ -1077,9 +1139,17 @@ def my_requests(limit: int = Query(50,ge=1,le=200), user: dict = Depends(current
             else: found=con.execute(f'SELECT * FROM "{table}" WHERE requester_id=? ORDER BY id DESC LIMIT ?',(int(user['id']),limit)).fetchall()
             out[key]=[dict(r) for r in found]
             if key=='expenses':
-                for item in out[key]: item['has_screenshot']=bool(item.get('screenshot_file_id') or local_receipt_for(int(item['id'])))
+                for item in out[key]:
+                    item['has_screenshot']=bool(item.get('screenshot_file_id') or local_receipt_for(int(item['id'])))
+                if not user.get('is_admin'):
+                    allowed={'id','group_id','requester_name','amount','note','status','created_at','decided_at','expense_id','has_screenshot'}
+                    out[key]=[{k:v for k,v in item.items() if k in allowed} for item in out[key]]
             elif key=='payouts':
-                for item in out[key]: item['has_screenshot']=bool(item.get('screenshot_file_id') or local_payout_proof_for(int(item['id'])))
+                for item in out[key]:
+                    item['has_screenshot']=payout_has_proof(item)
+                if not user.get('is_admin'):
+                    allowed={'id','source_chat_id','source_chat_title','requester_name','wallet_address','amount','purpose','status','created_at','paid_at','tx_hash','has_screenshot'}
+                    out[key]=[{k:v for k,v in item.items() if k in allowed} for item in out[key]]
         return out
 
 # Serve the Telegram Mini App from the same origin as the API.

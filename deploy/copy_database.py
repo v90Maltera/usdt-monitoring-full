@@ -16,16 +16,29 @@ if not source.is_file():
 if destination.exists():
     raise SystemExit(f'Destination already exists; refusing to overwrite: {destination}')
 destination.parent.mkdir(parents=True, exist_ok=True)
-src = sqlite3.connect(f'file:{source}?mode=ro', uri=True)
-dst = sqlite3.connect(destination)
+src = sqlite3.connect(source.as_uri() + '?mode=ro', uri=True, timeout=15)
+try:
+    dst = sqlite3.connect(destination, timeout=15)
+except Exception:
+    src.close()
+    raise
+backup_error = None
 try:
     src.backup(dst)
     integrity = dst.execute('PRAGMA integrity_check').fetchone()[0]
     if integrity != 'ok':
-        raise SystemExit(f'Backup integrity check failed: {integrity}')
+        raise RuntimeError(f'Backup integrity check failed: {integrity}')
+except Exception as exc:
+    backup_error = exc
 finally:
     dst.close()
     src.close()
+if backup_error is not None:
+    try:
+        destination.unlink(missing_ok=True)
+    except OSError:
+        pass
+    raise SystemExit(f'Backup failed; incomplete destination removed: {backup_error}')
 if os.name != 'nt':
     destination.chmod(0o600)
 print(f'Backup copy created: {destination}')
