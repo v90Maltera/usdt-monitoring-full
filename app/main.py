@@ -61,10 +61,22 @@ def backup_database() -> Path:
     folder = APP_DIR / 'backups'
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / f"{DB_PATH.stem}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S_%f')}.sqlite3"
-    src = sqlite3.connect(f'file:{DB_PATH}?mode=ro', uri=True)
-    dst = sqlite3.connect(str(target))
-    try: src.backup(dst)
-    finally: dst.close(); src.close()
+    src = sqlite3.connect(f'file:{DB_PATH}?mode=ro', uri=True, timeout=15)
+    dst = sqlite3.connect(str(target), timeout=15)
+    try:
+        src.backup(dst)
+        integrity=dst.execute('PRAGMA integrity_check').fetchone()[0]
+        if integrity!='ok': raise RuntimeError(f'Backup integrity check failed: {integrity}')
+    except Exception:
+        try: target.unlink(missing_ok=True)
+        except OSError: pass
+        raise
+    finally:
+        dst.close()
+        src.close()
+    if os.name!='nt':
+        try: target.chmod(0o600)
+        except OSError: pass
     old_backups=sorted(folder.glob(f'{DB_PATH.stem}_*.sqlite3'),key=lambda item:item.stat().st_mtime,reverse=True)
     for old in old_backups[BACKUP_KEEP:]:
         try: old.unlink()
@@ -589,12 +601,13 @@ def upload_payout_proof(
             raise HTTPException(409,'An administrator must start confirmation before uploading proof')
         if int(row['confirmation_admin_id']) != int(user['id']):
             raise HTTPException(409,'Only the administrator who started confirmation can upload proof')
-    PAYOUT_PROOFS_DIR.mkdir(parents=True,exist_ok=True)
     unique_name=f'{request_id}-{time.time_ns()}{suffix}'
     final_path=PAYOUT_PROOFS_DIR/unique_name
     temp_path=PAYOUT_PROOFS_DIR/f'{unique_name}.tmp'
     try:
-        temp_path.write_bytes(image_bytes)
+        PAYOUT_PROOFS_DIR.mkdir(parents=True,exist_ok=True)
+        with temp_path.open('xb') as handle:
+            handle.write(image_bytes)
         temp_path.replace(final_path)
     except OSError as exc:
         try: temp_path.unlink(missing_ok=True)
