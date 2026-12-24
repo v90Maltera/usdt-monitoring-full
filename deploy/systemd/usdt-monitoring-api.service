@@ -8,6 +8,7 @@ User=usdtmonitor
 Group=usdtmonitor
 WorkingDirectory=/opt/usdt-monitoring
 EnvironmentFile=/opt/usdt-monitoring/.env
+ExecStartPre=/opt/usdt-monitoring/.venv/bin/python /opt/usdt-monitoring/deploy/preflight.py --db ${DB_PATH}
 ExecStart=/opt/usdt-monitoring/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 Restart=always
 RestartSec=5
