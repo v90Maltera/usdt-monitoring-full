@@ -15,6 +15,11 @@ fi
 
 apt-get update
 apt-get install -y python3 python3-venv python3-pip ca-certificates curl
+python3 - <<'PY'
+import sys
+if sys.version_info < (3, 10):
+    raise SystemExit('Python 3.10 or newer is required; install a supported Python before continuing.')
+PY
 if ! id "$SERVICE_USER" >/dev/null 2>&1; then
   useradd --system --home "$APP_DIR" --shell /usr/sbin/nologin "$SERVICE_USER"
 fi
