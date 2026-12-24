@@ -206,6 +206,30 @@ def init_db():
             notified INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY(wallet_id) REFERENCES wallets(id)
         )""")
+        transaction_columns = {row[1] for row in c.execute("PRAGMA table_info(transactions)").fetchall()}
+        transaction_migrations = {
+            "wallet_id": "INTEGER",
+            "txid": "TEXT NOT NULL DEFAULT ''",
+            "event_key": "TEXT",
+            "from_address": "TEXT NOT NULL DEFAULT ''",
+            "to_address": "TEXT NOT NULL DEFAULT ''",
+            "amount": "TEXT NOT NULL DEFAULT '0'",
+            "block_timestamp": "INTEGER NOT NULL DEFAULT 0",
+            "notified": "INTEGER NOT NULL DEFAULT 0",
+        }
+        for column, definition in transaction_migrations.items():
+            if column not in transaction_columns:
+                c.execute(f"ALTER TABLE transactions ADD COLUMN {column} {definition}")
+        seen_event_keys = set()
+        for tx in c.execute("SELECT id,event_key FROM transactions ORDER BY id").fetchall():
+            event_key = str(tx["event_key"] or "")
+            if not event_key or event_key in seen_event_keys:
+                event_key = f"legacy:{int(tx['id'])}"
+                while event_key in seen_event_keys:
+                    event_key += ":duplicate"
+                c.execute("UPDATE transactions SET event_key=? WHERE id=?", (event_key, int(tx["id"])))
+            seen_event_keys.add(event_key)
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_event_key ON transactions(event_key)")
         c.execute("""CREATE TABLE IF NOT EXISTS bot_groups (
             chat_id INTEGER PRIMARY KEY,
             title TEXT NOT NULL DEFAULT '',
