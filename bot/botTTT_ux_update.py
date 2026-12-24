@@ -57,8 +57,12 @@ class AdminFlow(StatesGroup):
     expense_note = State()
 
 def db():
-    # API and the single TRON watcher share this SQLite file; wait for short
-    # transactions instead of failing immediately when the other process writes.
+    # Vercel/serverless mode uses shared Supabase Postgres; local development
+    # retains the original SQLite implementation without changing its behavior.
+    database_url = os.getenv("DATABASE_URL", "").strip()
+    if database_url:
+        from app.db_compat import connect_postgres
+        return connect_postgres(database_url)
     conn = sqlite3.connect(DB_PATH, timeout=15)
     conn.execute("PRAGMA busy_timeout=15000")
     conn.row_factory = sqlite3.Row
@@ -236,6 +240,17 @@ def init_db():
             chat_type TEXT NOT NULL DEFAULT 'supergroup',
             bot_status TEXT NOT NULL DEFAULT 'member',
             added_by INTEGER,
+            updated_at INTEGER NOT NULL
+        )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS wallet_monitor_state (
+            wallet_id INTEGER PRIMARY KEY,
+            last_txid TEXT NOT NULL DEFAULT '',
+            FOREIGN KEY(wallet_id) REFERENCES wallets(id)
+        )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS bot_fsm_state (
+            storage_key TEXT PRIMARY KEY,
+            state TEXT,
+            data TEXT NOT NULL DEFAULT '{}',
             updated_at INTEGER NOT NULL
         )""")
 
@@ -2793,14 +2808,8 @@ async def cmd_register_group(message: Message, bot: Bot):
     await message.answer("✅ Группа зарегистрирована в USDT MONITORING. Теперь её можно выбрать в Mini App.")
 
 
-async def main():
-    if not BOT_TOKEN:
-        raise RuntimeError("BOT_TOKEN не задан. Скопируйте .env.example в .env и укажите токен.")
-    if not os.path.isfile(DB_PATH):
-        raise RuntimeError(f"Существующая SQLite-база не найдена: {DB_PATH}. Бот отказывается создавать пустую БД. Проверь DB_PATH.")
-    init_db()
-    bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
-    dp = Dispatcher(storage=MemoryStorage())
+def build_dispatcher(storage=None):
+    dp = Dispatcher(storage=storage or MemoryStorage())
     dp.message.register(cmd_start, CommandStart())
     dp.message.register(cmd_open_app, Command("app"))
     dp.my_chat_member.register(bot_group_membership_changed)
@@ -2838,6 +2847,17 @@ async def main():
     dp.callback_query.register(expense_request_callback, F.data.startswith("expreq:"))
     dp.message.register(payout_photo_handler, F.photo)
     dp.message.register(payout_hash_handler, F.text, F.chat.type == "private")
+    return dp
+
+
+async def main():
+    if not BOT_TOKEN:
+        raise RuntimeError("BOT_TOKEN не задан. Скопируйте .env.example в .env и укажите токен.")
+    if not os.getenv("DATABASE_URL", "").strip() and not os.path.isfile(DB_PATH):
+        raise RuntimeError(f"Существующая SQLite-база не найдена: {DB_PATH}. Бот отказывается создавать пустую БД. Проверь DB_PATH.")
+    init_db()
+    bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    dp = build_dispatcher()
     monitor_task = asyncio.create_task(monitor_loop(bot))
     try:
         await dp.start_polling(bot)
