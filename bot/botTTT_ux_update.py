@@ -2833,8 +2833,14 @@ async def monitor_once(bot: Bot) -> dict:
 
 
 async def monitor_loop(bot: Bot):
+    await asyncio.sleep(3)
     while True:
-        await monitor_once(bot)
+        try:
+            await monitor_once(bot)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Monitor cycle failed")
         await asyncio.sleep(POLL_SECONDS)
 
 
