@@ -85,7 +85,10 @@ def test_full_api_flow(tmp_path, monkeypatch):
     assert client.get('/').status_code == 200
     assert client.get('/app.js').status_code == 200
     assert client.get('/styles.css').status_code == 200
-    assert 'window.LOCAL_DEV_AUTH = true' in client.get('/dev-config.js').text
+    dev_config = client.get('/dev-config.js?dev_user=1001').text
+    assert 'window.LOCAL_DEV_AUTH = true' in dev_config
+    assert 'requestedDevUser' in dev_config
+    assert client.get('/api/v1/auth/me', headers={'X-Dev-User':'1000'}).json()['role'] == 'member'
     assert client.get('/api/v1/overview', headers=admin_headers).json()['counts']['wallets'] == 1
     assert client.get('/api/v1/member/groups', headers={'X-Dev-User':'1000'}).json()[0]['chat_id'] == -100123
     assert client.get('/api/v1/member/group-data?group_id=-100123', headers={'X-Dev-User':'1000'}).status_code == 200
