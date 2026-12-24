@@ -1210,8 +1210,7 @@ async def _get_serverless_dispatcher():
         if _serverless_dispatcher is None:
             if not DATABASE_URL:
                 raise HTTPException(503, "DATABASE_URL is required for Telegram webhook mode")
-            from bot.botTTT_ux_update import PostgresFSMStorage, build_dispatcher, init_db
-            init_db()
+            from bot.botTTT_ux_update import PostgresFSMStorage, build_dispatcher
             _serverless_dispatcher = build_dispatcher(storage=PostgresFSMStorage())
     return _serverless_dispatcher
 
@@ -1288,10 +1287,8 @@ async def scheduled_tron_monitor(request: Request):
     from aiogram import Bot
     from aiogram.client.default import DefaultBotProperties
     from aiogram.enums import ParseMode
-    from bot.botTTT_ux_update import monitor_once, init_db
+    from bot.botTTT_ux_update import monitor_once
 
-    # Create missing additive tables before taking the cross-instance advisory lock.
-    init_db()
     lock_connection = connect_postgres(DATABASE_URL)
     locked = False
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
