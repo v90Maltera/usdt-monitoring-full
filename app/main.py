@@ -299,7 +299,12 @@ def get_groups(_: dict = Depends(admin)):
             if not title and table_exists(con,'payout_requests'):
                 row=con.execute("SELECT source_chat_title FROM payout_requests WHERE source_chat_id=? AND source_chat_title<>'' ORDER BY id DESC LIMIT 1",(gid,)).fetchone(); title=row[0] if row else None
             meta=registry.get(gid,{})
-            result.append({'id':gid,'title':title or str(gid),'wallets':ws,'wallet_count':len(ws),'chat_type':meta.get('chat_type'),'bot_status':meta.get('bot_status'),'can_bind':meta.get('bot_status') not in (None,'left','kicked'),'updated_at':meta.get('updated_at')})
+            wallet_balance_total=sum((Decimal(str(w.get('blockchain_balance') or '0')) for w in ws),Decimal('0'))
+            expense_total=Decimal('0')
+            if table_exists(con,'expenses') and 'group_id' in {x['name'] for x in con.execute('PRAGMA table_info("expenses")')}:
+                expense_row=con.execute('SELECT COALESCE(SUM(CAST(amount AS REAL)),0) FROM expenses WHERE group_id=?',(gid,)).fetchone()
+                expense_total=Decimal(str(expense_row[0] or 0))
+            result.append({'id':gid,'title':title or str(gid),'wallets':ws,'wallet_count':len(ws),'wallet_balance_total':format(wallet_balance_total,'f'),'expense_total':format(expense_total,'f'),'chat_type':meta.get('chat_type'),'bot_status':meta.get('bot_status'),'can_bind':meta.get('bot_status') not in (None,'left','kicked'),'updated_at':meta.get('updated_at')})
         return result
 
 @app.get('/api/v1/member/groups')
