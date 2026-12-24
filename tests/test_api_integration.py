@@ -109,6 +109,7 @@ def test_full_api_flow(tmp_path, monkeypatch):
     assert client.get('/api/v1/transactions/count', headers={'X-Dev-User':'1000'}).status_code == 403
 
     module.telegram_send_message = lambda chat_id, message: 123
+    module.telegram_send_photo = lambda chat_id, caption, image_bytes, filename, content_type: (124, 'telegram-file-id')
     module.telegram_pin_message = lambda chat_id, message_id: None
     pinned = client.post('/api/v1/admin/wallets/1/pin', headers=admin_headers)
     assert pinned.status_code == 200 and pinned.json()['pinned'] is True
@@ -266,6 +267,7 @@ def test_member_scope_and_request_creation(tmp_path, monkeypatch):
     manual_paid = client.post(f'/api/v1/requests/payouts/{payout_id}/proof', headers=admin_headers,
                               files={'screenshot':('proof.png',io.BytesIO(proof_png),'image/png')})
     assert manual_paid.status_code == 200 and manual_paid.json()['status'] == 'paid'
+    assert manual_paid.json()['group_notification_sent'] is True
     assert manual_paid.json()['tx_hash'] is None
     assert client.get(f'/api/v1/requests/payouts/{payout_id}/proof', headers=member_headers).content == proof_png
     assert client.get('/api/v1/requests/payouts', headers=admin_headers).json()[0]['has_screenshot'] is True
