@@ -2,11 +2,12 @@
 
 ## Автоматические проверки в GitHub Actions
 
-Последний подтверждённый CI запуск на ветке разработки:
+Последний подтверждённый CI запуск: commit `c666a14432213977b126637b7763d71011cdff20` ([GitHub Actions](https://github.com/v90Maltera/usdt-monitoring-full/actions/runs/51681578076)).
 
-- Python compilation — PASS.
+- Python compilation и `bash -n deploy/ubuntu-install.sh` — PASS.
 - `node --check web/app.js` — PASS.
-- `pytest` — PASS; количество тестов берётся из фактического лога конкретного запуска.
+- Frontend USDT formatter — 6 assertions passed.
+- `pytest` — 13 passed, 1 предупреждение Starlette/httpx.
 
 Тесты создают временную SQLite-базу из схемы исходного бота. Они не содержат и не проверяют производственную `majestic_usdt.sqlite3`.
 
