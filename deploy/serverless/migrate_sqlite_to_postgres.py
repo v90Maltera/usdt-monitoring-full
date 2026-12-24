@@ -29,6 +29,7 @@ TABLES = (
     "payout_admin_sessions",
     "transactions",
     "wallet_monitor_state",
+    "telegram_update_receipts",
 )
 IDENTITY_TABLES = ("wallets", "expenses", "expense_requests", "payout_requests", "transactions")
 REQUIRED_SOURCE = {
