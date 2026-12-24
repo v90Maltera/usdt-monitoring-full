@@ -24,7 +24,8 @@ jobs:
           pip install -r requirements-dev.txt
       - name: Compile Python modules
         run: |
-          python -m py_compile app/main.py bot/botTTT_ux_update.py deploy/copy_database.py
+          python -m py_compile app/main.py bot/botTTT_ux_update.py deploy/copy_database.py deploy/preflight.py
+          bash -n deploy/ubuntu-install.sh
       - name: Validate frontend JavaScript
         run: node --check web/app.js
       - name: Run integration tests
