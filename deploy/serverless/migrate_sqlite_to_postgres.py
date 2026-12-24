@@ -87,6 +87,17 @@ def main() -> int:
                 + ", ".join(sorted(unhandled_tables)) + ". Refusing to leave source data behind."
             )
 
+        unsupported_objects = source.execute(
+            "SELECT type,name FROM sqlite_master "
+            "WHERE type IN ('view','trigger') AND name NOT LIKE 'sqlite_%'"
+        ).fetchall()
+        if unsupported_objects:
+            names = [f"{row['type']}:{row['name']}" for row in unsupported_objects]
+            raise RuntimeError(
+                "Source DB contains views/triggers not represented in PostgreSQL: "
+                + ", ".join(names) + ". Refusing to omit database objects."
+            )
+
         for table, required in REQUIRED_SOURCE.items():
             missing = required - set(source_columns(source, table))
             if missing:
