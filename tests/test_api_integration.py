@@ -432,3 +432,24 @@ def test_read_only_database_preflight(tmp_path):
     assert 'bot_groups' in failed_report['missing_tables']
     assert failed_report['missing_columns']['wallets']
 
+def test_backup_first_sqlite_migration_without_starting_bot(tmp_path):
+    import json
+    import subprocess
+
+    db_path = tmp_path / 'majestic_usdt.sqlite3'
+    make_database(db_path)
+    result = subprocess.run(
+        [sys.executable, str(ROOT / 'deploy' / 'migrate_database.py'), '--db', str(db_path)],
+        check=True, capture_output=True, text=True,
+    )
+    report = json.loads(result.stdout)
+    assert report['status'] == 'pass'
+    assert report['migration_applied'] is True
+    backup = Path(report['migration_backup'])
+    assert backup.is_file()
+    with sqlite3.connect(db_path) as migrated, sqlite3.connect(backup) as saved:
+        assert migrated.execute('SELECT COUNT(*) FROM wallets').fetchone()[0] == 1
+        assert saved.execute('SELECT COUNT(*) FROM wallets').fetchone()[0] == 1
+        assert migrated.execute('SELECT COUNT(*) FROM transactions').fetchone()[0] == 1
+        assert saved.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+
