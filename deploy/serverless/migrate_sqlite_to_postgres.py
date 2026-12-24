@@ -29,6 +29,7 @@ TABLES = (
     "payout_admin_sessions",
     "transactions",
     "wallet_monitor_state",
+    "bot_fsm_state",
     "telegram_update_receipts",
 )
 IDENTITY_TABLES = ("wallets", "expenses", "expense_requests", "payout_requests", "transactions")
@@ -77,6 +78,13 @@ def main() -> int:
             raise RuntimeError(
                 "Source DB is missing required tables: " + ", ".join(sorted(missing_tables)) +
                 ". Run deploy/migrate_database.py on a COPY of the SQLite DB first."
+            )
+
+        unhandled_tables = available - set(TABLES)
+        if unhandled_tables:
+            raise RuntimeError(
+                "Source DB contains tables not represented in the PostgreSQL schema: "
+                + ", ".join(sorted(unhandled_tables)) + ". Refusing to leave source data behind."
             )
 
         for table, required in REQUIRED_SOURCE.items():
