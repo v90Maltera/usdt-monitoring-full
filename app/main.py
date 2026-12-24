@@ -1097,9 +1097,19 @@ def my_requests(limit: int = Query(50,ge=1,le=200), user: dict = Depends(current
             else: found=con.execute(f'SELECT * FROM "{table}" WHERE requester_id=? ORDER BY id DESC LIMIT ?',(int(user['id']),limit)).fetchall()
             out[key]=[dict(r) for r in found]
             if key=='expenses':
-                for item in out[key]: item['has_screenshot']=bool(item.get('screenshot_file_id') or local_receipt_for(int(item['id'])))
+                for item in out[key]:
+                    item['has_screenshot']=bool(item.get('screenshot_file_id') or local_receipt_for(int(item['id'])))
+                    if not user.get('is_admin'):
+                        allowed={'id','group_id','requester_name','amount','note','status','created_at','decided_at','expense_id','has_screenshot'}
+                        item={k:v for k,v in item.items() if k in allowed}
+                if not user.get('is_admin'):
+                    out[key]=[{k:v for k,v in dict(r).items() if k in {'id','group_id','requester_name','amount','note','status','created_at','decided_at','expense_id','has_screenshot'}} for r in out[key]]
             elif key=='payouts':
-                for item in out[key]: item['has_screenshot']=bool(item.get('screenshot_file_id') or local_payout_proof_for(int(item['id']),item.get('screenshot_file_id')))
+                for item in out[key]:
+                    item['has_screenshot']=bool(item.get('screenshot_file_id') or local_payout_proof_for(int(item['id']),item.get('screenshot_file_id')))
+                if not user.get('is_admin'):
+                    allowed={'id','source_chat_id','source_chat_title','requester_name','wallet_address','amount','purpose','status','created_at','paid_at','tx_hash','has_screenshot'}
+                    out[key]=[{k:v for k,v in item.items() if k in allowed} for item in out[key]]
         return out
 
 # Serve the Telegram Mini App from the same origin as the API.
