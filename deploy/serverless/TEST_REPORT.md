@@ -1,7 +1,7 @@
 # Serverless migration test report
 
-Latest checked CI commit: `824e09f42f2b0b0628330dcffcda30d85edaada7`
-GitHub Actions run: `51684164191` (run #242)
+Latest checked CI commit: `e6f7ef72d622960d2b4cb909351ce21f4b102e0a`
+GitHub Actions run: `51684685703` (run #258)
 Result: **success**
 
 ## Automated checks
@@ -18,6 +18,8 @@ The new PostgreSQL compatibility unit tests cover:
 - `sqlite_master` table lookup translation.
 - `INSERT OR IGNORE` and monitor cursor upsert translation.
 - `AUTOINCREMENT` and `BEGIN IMMEDIATE` translation.
+- Importer now preserves SQLite identity sequence values and refuses unknown tables/columns or unresolved `local:` proof references.
+- Legacy local receipt/proof migration helper added; its live Telegram upload path is not exercised by CI.
 
 ## Not yet tested (must be verified before production)
 
