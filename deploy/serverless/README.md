@@ -61,6 +61,16 @@ python deploy\preflight.py --db ".\data\majestic_usdt.serverless-copy.sqlite3"
 
 Preflight должен завершиться со статусом `pass`. Если не прошёл — не импортируй базу, сначала исправь проблему.
 
+Если со старого хостинга сохранились каталоги `private_uploads/expense_receipts` и `private_uploads/payout_proofs`, скачай их тоже. Локальные файлы не входят в SQLite. Перенеси их file_id в Telegram до импорта:
+
+```powershell
+# В локальном .env должны быть BOT_TOKEN и ADMIN_IDS.
+# Каждый указанный администратор должен заранее открыть бота и нажать /start.
+python deploy\serverless\migrate_local_proofs_to_telegram.py --db ".\data\majestic_usdt.serverless-copy.sqlite3" --expense-receipts-dir "D:\backup\private_uploads\expense_receipts" --payout-proofs-dir "D:\backup\private_uploads\payout_proofs"
+```
+
+Скрипт делает backup SQLite-копии, отправляет найденные локальные подтверждения администраторам в Telegram и заменяет `local:filename` на постоянные Telegram file_id. Исходные файлы и оригинальная база не удаляются. Если в базе есть ссылка `local:`, но соответствующего файла нет, скрипт остановится — не продолжай импорт, пока не восстановишь файл.
+
 ## 3. Импортируй SQLite в Supabase PostgreSQL
 
 В текущем окне PowerShell установи connection string только для процесса:
