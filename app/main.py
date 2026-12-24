@@ -550,6 +550,7 @@ def local_payout_proof_for(request_id: int, screenshot_file_id: str | None = Non
         candidate=PAYOUT_PROOFS_DIR / filename
         if Path(filename).name == filename and candidate.suffix.lower() in {'.jpg','.jpeg','.png','.webp'} and candidate.is_file():
             return candidate
+        return None
     # Backward compatibility with proofs stored by the earlier fixed-name scheme.
     for suffix in ('.jpg','.jpeg','.png','.webp'):
         candidate = PAYOUT_PROOFS_DIR / f'{request_id}{suffix}'
