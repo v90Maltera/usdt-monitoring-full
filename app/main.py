@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse
 
 APP_DIR = Path(__file__).resolve().parent.parent
 RECEIPTS_DIR = APP_DIR / 'private_uploads' / 'expense_receipts'
+PAYOUT_PROOFS_DIR = APP_DIR / 'private_uploads' / 'payout_proofs'
 load_dotenv(APP_DIR / '.env')
 DB_PATH = Path(os.getenv('DB_PATH', str(APP_DIR / 'data' / 'majestic_usdt.sqlite3'))).expanduser()
 BOT_TOKEN = os.getenv('BOT_TOKEN', '').strip()
@@ -412,13 +413,104 @@ def get_payout_requests(limit:int=Query(100,ge=1,le=500), offset:int=Query(0,ge=
     sql='SELECT * FROM payout_requests'; params=[]
     if status: sql+=' WHERE status=?'; params.append(status)
     sql+=' ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?'; params.extend([limit,offset])
-    return rows(sql,tuple(params))
+    result=rows(sql,tuple(params))
+    for item in result:
+        item['has_screenshot']=bool(item.get('screenshot_file_id') or local_payout_proof_for(int(item['id'])))
+    return result
 
 def local_receipt_for(request_id: int) -> Path | None:
     for suffix in ('.jpg','.jpeg','.png','.webp'):
         candidate = RECEIPTS_DIR / f'{request_id}{suffix}'
         if candidate.is_file(): return candidate
     return None
+
+def local_payout_proof_for(request_id: int) -> Path | None:
+    for suffix in ('.jpg','.jpeg','.png','.webp'):
+        candidate = PAYOUT_PROOFS_DIR / f'{request_id}{suffix}'
+        if candidate.is_file(): return candidate
+    return None
+
+@app.get('/api/v1/requests/payouts/{request_id}/proof')
+def get_payout_proof(request_id: int, user: dict = Depends(current_user)):
+    with connect() as con:
+        require_columns(con,'payout_requests',{'id','requester_id','source_chat_id','screenshot_file_id'})
+        row=con.execute('SELECT id,requester_id,source_chat_id,screenshot_file_id FROM payout_requests WHERE id=?',(request_id,)).fetchone()
+        if not row: raise HTTPException(404,'Payout request not found')
+        if not user.get('is_admin'):
+            if int(row['requester_id'] or 0) != int(user['id']): raise HTTPException(403,'You can only view proof for your own payout')
+            if not telegram_group_member(int(row['source_chat_id']),int(user['id'])): raise HTTPException(403,'You are not a member of this Telegram group')
+    path=local_payout_proof_for(request_id)
+    if path:
+        media={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp'}[path.suffix.lower()]
+        return FileResponse(path,media_type=media,filename=path.name,headers={'Cache-Control':'private, no-store'})
+    file_id=row['screenshot_file_id']
+    if file_id and not str(file_id).startswith('local:') and BOT_TOKEN:
+        try:
+            meta_url=f'https://api.telegram.org/bot{BOT_TOKEN}/getFile?{urllib.parse.urlencode({"file_id":file_id})}'
+            with urllib.request.urlopen(meta_url,timeout=10) as response: meta=json.loads(response.read().decode('utf-8'))
+            if not meta.get('ok'): raise RuntimeError('Telegram getFile failed')
+            remote_path=str(meta['result']['file_path'])
+            file_url=f'https://api.telegram.org/file/bot{BOT_TOKEN}/{urllib.parse.quote(remote_path,safe="/")}'
+            with urllib.request.urlopen(file_url,timeout=15) as response: image_bytes=response.read(8*1024*1024+1)
+            if len(image_bytes)>8*1024*1024: raise HTTPException(413,'Stored proof exceeds 8 MB')
+            suffix=Path(remote_path).suffix.lower()
+            media={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp'}.get(suffix,'application/octet-stream')
+            return Response(image_bytes,media_type=media,headers={'Cache-Control':'private, no-store','Content-Disposition':f'inline; filename=payout-proof{suffix}'})
+        except HTTPException: raise
+        except Exception as exc: raise HTTPException(502,'Could not retrieve payout proof from Telegram') from exc
+    raise HTTPException(404,'No payout proof is stored for this request')
+
+@app.post('/api/v1/requests/payouts/{request_id}/proof', status_code=200)
+def upload_payout_proof(
+    request_id: int,
+    screenshot: UploadFile = File(...),
+    user: dict = Depends(admin)
+):
+    content_type=screenshot.content_type or ''
+    allowed={'image/jpeg':('.jpg',b'\\xff\\xd8\\xff'),'image/png':('.png',b'\\x89PNG\\r\\n\\x1a\\n'),'image/webp':('.webp',None)}
+    if content_type not in allowed: raise HTTPException(422,'Proof must be JPG, PNG or WEBP')
+    image_bytes=screenshot.file.read(8*1024*1024+1)
+    if len(image_bytes)>8*1024*1024: raise HTTPException(413,'Proof must be 8 MB or smaller')
+    suffix,signature=allowed[content_type]
+    valid=(image_bytes.startswith(signature) if signature else len(image_bytes)>=12 and image_bytes[:4]==b'RIFF' and image_bytes[8:12]==b'WEBP')
+    if not valid: raise HTTPException(422,'Uploaded file content does not match its image format')
+    with connect() as con:
+        require_columns(con,'payout_requests',{'id','status','confirmation_admin_id','source_chat_id','wallet_address','amount','purpose','requester_id'})
+        row=con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone()
+        if not row: raise HTTPException(404,'Payout request not found')
+        if row['status']!='awaiting_confirmation': raise HTTPException(409,'Start payment confirmation before uploading proof')
+        if row['confirmation_admin_id'] not in (None,int(user['id'])): raise HTTPException(409,'Another administrator is confirming this payout')
+    PAYOUT_PROOFS_DIR.mkdir(parents=True,exist_ok=True)
+    final_path=PAYOUT_PROOFS_DIR/f'{request_id}{suffix}'
+    temp_path=PAYOUT_PROOFS_DIR/f'{request_id}{suffix}.tmp'
+    try:
+        temp_path.write_bytes(image_bytes)
+        temp_path.replace(final_path)
+    except OSError as exc:
+        try: temp_path.unlink(missing_ok=True)
+        except OSError: pass
+        raise HTTPException(507,'Could not securely store payout proof') from exc
+    now=int(time.time())
+    with write_connect() as con:
+        current=con.execute('SELECT status,confirmation_admin_id FROM payout_requests WHERE id=?',(request_id,)).fetchone()
+        if not current or current['status']!='awaiting_confirmation' or current['confirmation_admin_id'] not in (None,int(user['id'])):
+            try: final_path.unlink(missing_ok=True)
+            except OSError: pass
+            raise HTTPException(409,'Payout state changed while uploading proof')
+        con.execute("UPDATE payout_requests SET status='paid',paid_at=?,screenshot_file_id=?,tx_hash=NULL,admin_id=?,confirmation_admin_id=? WHERE id=?",
+                    (now,f'local:{final_path.name}',int(user['id']),int(user['id']),request_id))
+        result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
+    message=(f"✅ <b>ВЫПЛАТА ОТМЕЧЕНА ПО РУЧНОМУ ПОДТВЕРЖДЕНИЮ · #{request_id}</b>\\n\\n"
+             f"💰 Сумма: <b>{html_escape(str(result['amount']))} USDT</b>\\n"
+             f"👛 Получатель: <code>{html_escape(str(result['wallet_address']))}</code>\\n"
+             f"📝 Назначение: {html_escape(str(result['purpose'] or '—'))}\\n"
+             "📸 Администратор приложил скриншот. Это ручное подтверждение, не проверка блокчейна.")
+    try:
+        telegram_send_message(int(result['source_chat_id']),message)
+        result['group_notification_sent']=True
+    except Exception:
+        result['group_notification_sent']=False
+    return result
 
 @app.get('/api/v1/requests/expenses/{request_id}/screenshot')
 def get_expense_screenshot(request_id: int, user: dict = Depends(current_user)):
