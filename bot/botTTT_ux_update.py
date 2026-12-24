@@ -57,7 +57,10 @@ class AdminFlow(StatesGroup):
     expense_note = State()
 
 def db():
-    conn = sqlite3.connect(DB_PATH)
+    # API and the single TRON watcher share this SQLite file; wait for short
+    # transactions instead of failing immediately when the other process writes.
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.execute("PRAGMA busy_timeout=15000")
     conn.row_factory = sqlite3.Row
     return conn
 
