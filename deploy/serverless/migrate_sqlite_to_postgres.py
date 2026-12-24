@@ -130,6 +130,12 @@ def main() -> int:
                         (table,),
                     ).fetchall()
                 ]
+                unmapped_columns = sorted(set(src_cols) - set(dst_cols))
+                if unmapped_columns:
+                    raise RuntimeError(
+                        f"Source table {table} has columns not represented in the target schema: "
+                        + ", ".join(unmapped_columns) + ". Refusing to discard source data."
+                    )
                 columns = [name for name in src_cols if name in dst_cols]
                 if not columns:
                     copied[table] = 0
