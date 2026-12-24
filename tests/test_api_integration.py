@@ -92,6 +92,15 @@ def test_full_api_flow(tmp_path, monkeypatch):
     assert admin_groups[0]['can_bind'] is True
     assert admin_groups[0]['wallet_balance_total'] == '123.45'
     assert admin_groups[0]['expense_total'] == '0'
+    for amount in ('0.1', '0.2'):
+        created_group_expense = client.post('/api/v1/admin/expenses', headers=admin_headers, json={
+            'wallet_id': 1, 'amount': amount, 'note': 'Decimal precision check'
+        })
+        assert created_group_expense.status_code == 201
+    admin_group_after_expenses = client.get('/api/v1/groups', headers=admin_headers).json()[0]
+    assert admin_group_after_expenses['expense_total'] == '0.3'
+    member_group_after_expenses = client.get('/api/v1/member/groups', headers={'X-Dev-User':'1000'}).json()[0]
+    assert member_group_after_expenses['expense_total'] == '0.3'
     assert len(client.get('/api/v1/transactions', headers=admin_headers).json()) == 1
     assert len(client.get('/api/v1/transactions?wallet_id=1&group_id=-100123', headers=admin_headers).json()) == 1
     assert client.get('/api/v1/transactions?wallet_id=999', headers=admin_headers).json() == []
