@@ -255,6 +255,12 @@ def test_member_scope_and_request_creation(tmp_path, monkeypatch):
     refreshed = client.post('/api/v1/member/wallets/1/refresh', headers=member_headers)
     assert refreshed.status_code == 200 and refreshed.json()['balance'] == '10'
     assert client.post('/api/v1/member/wallets/1/refresh', headers=other_headers).status_code == 403
+    with sqlite3.connect(db_path) as con:
+        con.execute("UPDATE wallets SET blockchain_balance='0.1' WHERE id=1")
+        con.execute(
+            "INSERT INTO wallets(name,address,added_at,group_id,blockchain_balance) VALUES(?,?,?,?,?)",
+            ('Second wallet', tron_address(202), 1, -100123, '0.2'),
+        )
 
     payout = client.post('/api/v1/requests/payouts', headers=member_headers, json={
         'group_id': -100123, 'wallet_address': tron_address(101), 'amount': '2.5', 'purpose': 'Member request'
@@ -319,7 +325,7 @@ def test_member_scope_and_request_creation(tmp_path, monkeypatch):
     assert group_requests.json()['items'][0]['note'] == 'Member expense'
     group_data = client.get('/api/v1/member/group-data?group_id=-100123&transactions_limit=1&expenses_limit=1', headers=member_headers)
     assert group_data.status_code == 200 and group_data.json()['transaction_total'] == 1
-    assert group_data.json()['wallet_balance_total'] == '123.45'
+    assert group_data.json()['wallet_balance_total'] == '0.3'
     assert group_data.json()['expense_total'] == 0
 
     own = client.get('/api/v1/member/requests', headers=member_headers).json()
