@@ -105,6 +105,13 @@ CREATE TABLE IF NOT EXISTS bot_fsm_state (
   updated_at BIGINT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS telegram_update_receipts (
+  update_id BIGINT PRIMARY KEY,
+  received_at BIGINT NOT NULL,
+  processed_at BIGINT,
+  status TEXT NOT NULL DEFAULT 'processing'
+);
+
 CREATE INDEX IF NOT EXISTS idx_expense_requests_group_user ON expense_requests(group_id, requester_id, id);
 CREATE INDEX IF NOT EXISTS idx_expenses_group_created ON expenses(group_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_transactions_wallet_timestamp ON transactions(wallet_id, block_timestamp DESC);
