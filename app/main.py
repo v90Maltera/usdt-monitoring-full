@@ -649,6 +649,32 @@ def upload_payout_proof(
             raise HTTPException(409,'An administrator must start confirmation before uploading proof')
         if int(row['confirmation_admin_id']) != int(user['id']):
             raise HTTPException(409,'Only the administrator who started confirmation can upload proof')
+    if DATABASE_URL:
+        now=int(time.time())
+        message=(f"✅ <b>ВЫПЛАТА ОТМЕЧЕНА ПО РУЧНОМУ ПОДТВЕРЖДЕНИЮ · #{request_id}</b>\\n\\n"
+                 f"💰 Сумма: <b>{html_escape(str(row['amount']))} USDT</b>\\n"
+                 f"👛 Получатель: <code>{html_escape(str(row['wallet_address']))}</code>\\n"
+                 f"📝 Назначение: {html_escape(str(row['purpose'] or '—'))}\\n"
+                 "📸 Администратор приложил скриншот. Это ручное подтверждение, не проверка блокчейна.")
+        try:
+            _, file_id = telegram_send_photo(
+                int(row['source_chat_id']), message, image_bytes,
+                f'payout-proof-{request_id}{suffix}', content_type,
+            )
+            if not file_id:
+                raise RuntimeError("Telegram did not return a photo file_id")
+        except Exception as exc:
+            raise HTTPException(502,'Could not publish payout proof to Telegram') from exc
+        with write_connect() as con:
+            current=con.execute('SELECT status,confirmation_admin_id FROM payout_requests WHERE id=?',(request_id,)).fetchone()
+            if not current or current['status']!='awaiting_confirmation' or current['confirmation_admin_id'] is None or int(current['confirmation_admin_id']) != int(user['id']):
+                raise HTTPException(409,'Payout state changed or confirmation belongs to another administrator')
+            con.execute("UPDATE payout_requests SET status='paid',paid_at=?,screenshot_file_id=?,tx_hash=NULL,admin_id=?,confirmation_admin_id=? WHERE id=?",
+                        (now,file_id,int(user['id']),int(user['id']),request_id))
+            result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
+        result['group_notification_sent']=True
+        result['proof_storage']='telegram'
+        return result
     unique_name=f'{request_id}-{time.time_ns()}{suffix}'
     final_path=PAYOUT_PROOFS_DIR/unique_name
     temp_path=PAYOUT_PROOFS_DIR/f'{unique_name}.tmp'
@@ -1070,7 +1096,7 @@ def create_expense_request(
         cur=con.execute("INSERT INTO expense_requests(group_id,requester_id,requester_name,amount,note,status,created_at) VALUES(?,?,?,?,?,'pending',?)",(gid,int(user['id']),str(user.get('first_name') or 'Telegram user'),amount,note,int(time.time())))
         request_id=cur.lastrowid
         result=dict(con.execute('SELECT * FROM expense_requests WHERE id=?',(request_id,)).fetchone())
-    if image_bytes:
+    if image_bytes and not DATABASE_URL:
         try:
             RECEIPTS_DIR.mkdir(parents=True,exist_ok=True)
             suffix={'image/jpeg':'.jpg','image/png':'.png','image/webp':'.webp'}[content_type]
