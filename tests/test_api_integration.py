@@ -459,6 +459,17 @@ def test_backup_first_sqlite_migration_without_starting_bot(tmp_path):
         )
         for column in ('admin_message_ids', 'screenshot_file_id', 'wallet_id'):
             legacy.execute(f'ALTER TABLE expense_requests DROP COLUMN {column}')
+        legacy.execute(
+            "CREATE TABLE transactions_legacy (id INTEGER PRIMARY KEY AUTOINCREMENT,wallet_id INTEGER NOT NULL,"
+            "txid TEXT NOT NULL,from_address TEXT NOT NULL,to_address TEXT NOT NULL,amount TEXT NOT NULL,"
+            "block_timestamp INTEGER NOT NULL,notified INTEGER NOT NULL DEFAULT 0)"
+        )
+        legacy.execute(
+            "INSERT INTO transactions_legacy(id,wallet_id,txid,from_address,to_address,amount,block_timestamp,notified) "
+            "SELECT id,wallet_id,txid,from_address,to_address,amount,block_timestamp,notified FROM transactions"
+        )
+        legacy.execute('DROP TABLE transactions')
+        legacy.execute('ALTER TABLE transactions_legacy RENAME TO transactions')
     result = subprocess.run(
         [sys.executable, str(ROOT / 'deploy' / 'migrate_database.py'), '--db', str(db_path)],
         check=True, capture_output=True, text=True,
@@ -476,6 +487,7 @@ def test_backup_first_sqlite_migration_without_starting_bot(tmp_path):
         assert migrated.execute('SELECT COUNT(*) FROM wallets').fetchone()[0] == 1
         assert saved.execute('SELECT COUNT(*) FROM wallets').fetchone()[0] == 1
         assert migrated.execute('SELECT COUNT(*) FROM transactions').fetchone()[0] == 1
+        assert migrated.execute('SELECT event_key FROM transactions').fetchone()[0] == 'legacy:1'
         assert saved.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
 
 def test_read_only_database_uri_supports_paths_with_spaces(tmp_path, monkeypatch):
