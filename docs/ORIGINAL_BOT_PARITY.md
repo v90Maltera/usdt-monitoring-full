@@ -17,10 +17,10 @@ Source of truth: `bot/botTTT_ux_update.py` in the same repository. This document
 | `/pinwallet` | Publish/pin wallet address API/UI | Present |
 | `/balance` and refresh-all | Admin manual TRONGrid balance refresh | Present |
 | `/transactions` | Admin transactions screen with group/wallet filters | Present |
-| Wallet history in group menu | Member group detail has recent transactions; no dedicated per-wallet history view yet | Gap |
+| Wallet history in group menu | Member group detail has a wallet selector that filters the recent transaction history | Implemented in this branch |
 | `/expense` | Admin manual expense form | Present |
 | `/expenses` | Admin expense list, reports, filters and CSV | Present |
-| Group expense browser (group → wallet → period → pages) | Reports have global group/wallet/period filters; no dedicated group drill-down with pagination yet | Gap |
+| Group expense browser (group → wallet → period → pages) | Admin expense journal now filters by group, wallet and period; reports retain aggregate breakdowns. Pagination is still a follow-up | Partially implemented |
 | `/deleteexpense` | Admin delete expense with confirmation | Present |
 | Member expense request + optional photo | Member form, private receipt storage, admin approve/reject | Present |
 | Expense request status and notifications | Admin decisions, requester/group notifications | Present |
@@ -52,4 +52,4 @@ Source of truth: `bot/botTTT_ux_update.py` in the same repository. This document
 
 - Member request history exposes the requester's own stored expense receipt.
 - Admin group API/UI exposes per-group wallet balance and expense totals.
-- Group expense totals use Python `Decimal` arithmetic rather than SQLite `REAL`, avoiding binary floating-point rounding.
+- Group expense totals use Python `Decimal` arithmetic rather than SQLite `REAL`, avoiding binary floating-point rounding.\n- Member group transaction history can be filtered by wallet.\n- Admin expense journal filters by group, wallet and 24h/7d/30d/all period.\n- GitHub Actions CI checks Python compilation, frontend JavaScript syntax and pytest integration tests.
