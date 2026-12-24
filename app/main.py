@@ -500,9 +500,14 @@ def export_expenses(period: str = Query('all', pattern='^(1|7|30|all)$'), group_
     output=io.StringIO()
     writer=csv.writer(output,delimiter=';')
     writer.writerow(['ID','Дата','Кошелёк','Группа','Сумма','Валюта','Категория','Назначение','Автор'])
+    def safe_csv_text(value: Any) -> str:
+        text=str(value or '')
+        if text.lstrip(' \\t\\r\\n')[:1] in {'=','+','-','@'}:
+            return "'"+text
+        return text
     for r in reversed(report['items']):
         created=datetime.fromtimestamp(int(r['created_at']),timezone.utc).astimezone().strftime('%d.%m.%Y %H:%M:%S')
-        writer.writerow([r['id'],created,r.get('wallet_name') or '',r.get('group_id') or '',str(r.get('amount') or '').replace('.',','),r.get('currency') or 'USDT',r.get('category') or '',r.get('note') or '',r.get('created_by_name') or ''])
+        writer.writerow([r['id'],created,safe_csv_text(r.get('wallet_name')),r.get('group_id') or '',str(r.get('amount') or '').replace('.',','),r.get('currency') or 'USDT',safe_csv_text(r.get('category')),safe_csv_text(r.get('note')),safe_csv_text(r.get('created_by_name'))])
     data=('\ufeff'+output.getvalue()).encode('utf-8')
     return Response(content=data,media_type='text/csv; charset=utf-8',headers={'Content-Disposition':f'attachment; filename="expenses_{period}.csv"'})
 
