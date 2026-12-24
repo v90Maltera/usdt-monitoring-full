@@ -419,3 +419,16 @@ def test_read_only_database_preflight(tmp_path):
     assert report['row_counts']['wallets'] == 1
     assert db_path.stat().st_size == before
 
+    incomplete = tmp_path / 'incomplete.sqlite3'
+    with sqlite3.connect(incomplete) as con:
+        con.execute('CREATE TABLE wallets (id INTEGER PRIMARY KEY)')
+    failed = subprocess.run(
+        [sys.executable, str(ROOT / 'deploy' / 'preflight.py'), '--db', str(incomplete)],
+        capture_output=True, text=True,
+    )
+    failed_report = json.loads(failed.stdout)
+    assert failed.returncode == 2
+    assert failed_report['status'] == 'fail'
+    assert 'bot_groups' in failed_report['missing_tables']
+    assert failed_report['missing_columns']['wallets']
+
