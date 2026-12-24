@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#05080a"><title>USDT MONITORING</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">M</div><div><b>USDT</b><span>MONITORING</span></div></div>
+    <div class="side-label">WORKSPACE</div>
+    <nav id="sideNav"></nav>
+    <div class="side-bottom"><div class="connection"><i></i><span>API connection</span><b id="apiState">...</b></div><div class="profile-mini"><div class="avatar" id="avatar">U</div><div class="profile-copy"><b id="profileName">Telegram user</b><span id="profileRole">—</span></div><button id="refreshBtn" title="Обновить">↻</button></div></div>
+  </aside>
+  <main class="main">
+    <header class="topbar"><div><div class="eyebrow" id="eyebrow">OVERVIEW / CONTROL CENTER</div><h1 id="pageTitle">Обзор</h1></div><div class="top-actions"><span class="live-pill"><i></i> LIVE MONITORING</span><button class="icon-btn" id="topRefresh" title="Обновить данные">↻</button></div></header>
+    <section id="content"><div class="loading"><span class="spinner"></span>Подключаем мониторинг…</div></section>
+    <footer>USDT MONITORING <span>•</span> TRON / TRC20 <span>•</span> SECURE WORKSPACE</footer>
+  </main>
+</div>
+<div id="toast" class="toast"></div>
+<div id="modalRoot"></div>
+<script src="/dev-config.js"></script>
+<script src="/app.js"></script>
+</body></html>

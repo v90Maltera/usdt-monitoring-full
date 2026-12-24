@@ -1,0 +1,22 @@
+[Unit]
+Description=USDT Monitoring Mini App API
+After=network.target
+
+[Service]
+Type=simple
+User=usdtmonitor
+Group=usdtmonitor
+WorkingDirectory=/opt/usdt-monitoring
+EnvironmentFile=/opt/usdt-monitoring/.env
+ExecStart=/opt/usdt-monitoring/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+UMask=0077
+ReadWritePaths=/opt/usdt-monitoring/backups /opt/usdt-monitoring/private_uploads /opt/usdt-monitoring/data
+
+[Install]
+WantedBy=multi-user.target

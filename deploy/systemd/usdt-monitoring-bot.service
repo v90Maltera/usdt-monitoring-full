@@ -1,0 +1,22 @@
+[Unit]
+Description=USDT Monitoring Telegram Bot and TRON watcher
+After=network.target
+
+[Service]
+Type=simple
+User=usdtmonitor
+Group=usdtmonitor
+WorkingDirectory=/opt/usdt-monitoring
+EnvironmentFile=/opt/usdt-monitoring/.env
+ExecStart=/opt/usdt-monitoring/.venv/bin/python /opt/usdt-monitoring/bot/botTTT_ux_update.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+UMask=0077
+ReadWritePaths=/opt/usdt-monitoring/backups /opt/usdt-monitoring/private_uploads /opt/usdt-monitoring/data
+
+[Install]
+WantedBy=multi-user.target
