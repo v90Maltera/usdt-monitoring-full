@@ -26,6 +26,7 @@
 
 ```powershell
 python deploy\copy_database.py "C:\путь\к\majestic_usdt.sqlite3" ".\data\majestic_usdt.sqlite3"
+python deploy\migrate_database.py --db ".\data\majestic_usdt.sqlite3"
 python deploy\preflight.py --db ".\data\majestic_usdt.sqlite3"
 Copy-Item .env.example .env
 notepad .env
