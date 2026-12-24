@@ -25,7 +25,7 @@ Source of truth: `bot/botTTT_ux_update.py` in the same repository. This document
 | Member expense request + optional photo | Member form, private receipt storage, admin approve/reject | Present |
 | Expense request status and notifications | Admin decisions, requester/group notifications | Present |
 | Payout request flow / `/request` | Member payout form, admin request queue | Present |
-| Payout cancel / start payment / TXID confirmation | Admin payout state machine and confirmed USDT TRC20 TXID validation | Present; screenshot-only proof from legacy bot is intentionally not treated as blockchain verification |
+| Payout cancel / start payment / TXID confirmation | Admin payout state machine and confirmed USDT TRC20 TXID validation | Present |\n| Payout screenshot confirmation | Admin can upload a private screenshot after starting confirmation; request is marked paid as manual proof, clearly distinguished from on-chain TXID verification; requester/admin can view it | Restored with explicit manual-proof warning |
 | Admin payout history and balance shortcuts | Admin transactions, wallets and reports screens | Review navigation parity |
 | `/cancel` | Form cancellation in Mini App | Review UX parity |
 
@@ -52,4 +52,4 @@ Source of truth: `bot/botTTT_ux_update.py` in the same repository. This document
 
 - Member request history exposes the requester's own stored expense receipt.
 - Admin group API/UI exposes per-group wallet balance and expense totals.
-- Group expense totals use Python `Decimal` arithmetic rather than SQLite `REAL`, avoiding binary floating-point rounding.\n- Member group transaction history can be filtered by wallet.\n- Admin expense journal filters by group, wallet and 24h/7d/30d/all period.\n- GitHub Actions CI checks Python compilation, frontend JavaScript syntax and pytest integration tests.
+- Group expense totals use Python `Decimal` arithmetic rather than SQLite `REAL`, avoiding binary floating-point rounding.\n- Member group transaction history can be filtered by wallet.\n- Admin expense journal filters by group, wallet and 24h/7d/30d/all period.\n- Legacy payout screenshot confirmation is restored as manual/unverified proof, stored privately and visible only to the requester/admin; TXID-based payment verification remains separate.\n- GitHub Actions CI checks Python compilation, frontend JavaScript syntax and pytest integration tests.
