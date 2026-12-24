@@ -123,10 +123,24 @@ def init_db():
             admin_message_ids TEXT NOT NULL DEFAULT ''
         )""")
         request_columns = {row[1] for row in c.execute("PRAGMA table_info(expense_requests)").fetchall()}
-        if "wallet_id" not in request_columns:
-            c.execute("ALTER TABLE expense_requests ADD COLUMN wallet_id INTEGER")
-        if "screenshot_file_id" not in request_columns:
-            c.execute("ALTER TABLE expense_requests ADD COLUMN screenshot_file_id TEXT")
+        request_migrations = {
+            "group_id": "INTEGER",
+            "requester_id": "INTEGER",
+            "requester_name": "TEXT NOT NULL DEFAULT ''",
+            "amount": "TEXT NOT NULL DEFAULT '0'",
+            "note": "TEXT NOT NULL DEFAULT ''",
+            "wallet_id": "INTEGER",
+            "screenshot_file_id": "TEXT",
+            "status": "TEXT NOT NULL DEFAULT 'pending'",
+            "created_at": "INTEGER NOT NULL DEFAULT 0",
+            "decided_at": "INTEGER",
+            "decided_by": "INTEGER",
+            "expense_id": "INTEGER",
+            "admin_message_ids": "TEXT NOT NULL DEFAULT ''",
+        }
+        for column, definition in request_migrations.items():
+            if column not in request_columns:
+                c.execute(f"ALTER TABLE expense_requests ADD COLUMN {column} {definition}")
         c.execute("CREATE INDEX IF NOT EXISTS idx_expense_requests_group_user ON expense_requests(group_id, requester_id, id)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_expenses_group_created ON expenses(group_id, created_at)")
         c.execute("""CREATE TABLE IF NOT EXISTS payout_requests (
