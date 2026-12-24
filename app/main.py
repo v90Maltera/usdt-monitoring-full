@@ -1,5 +1,5 @@
 from __future__ import annotations
-import asyncio, hashlib, hmac, json, os, sqlite3, time, urllib.request, urllib.parse
+import hashlib, hmac, json, os, sqlite3, time, urllib.request, urllib.parse
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -1199,19 +1199,15 @@ def my_requests(limit: int = Query(50,ge=1,le=200), user: dict = Depends(current
         return out
 
 _serverless_dispatcher = None
-_serverless_init_lock = asyncio.Lock()
 
 
 async def _get_serverless_dispatcher():
     global _serverless_dispatcher
-    if _serverless_dispatcher is not None:
-        return _serverless_dispatcher
-    async with _serverless_init_lock:
-        if _serverless_dispatcher is None:
-            if not DATABASE_URL:
-                raise HTTPException(503, "DATABASE_URL is required for Telegram webhook mode")
-            from bot.botTTT_ux_update import PostgresFSMStorage, build_dispatcher
-            _serverless_dispatcher = build_dispatcher(storage=PostgresFSMStorage())
+    if _serverless_dispatcher is None:
+        if not DATABASE_URL:
+            raise HTTPException(503, "DATABASE_URL is required for Telegram webhook mode")
+        from bot.botTTT_ux_update import PostgresFSMStorage, build_dispatcher
+        _serverless_dispatcher = build_dispatcher(storage=PostgresFSMStorage())
     return _serverless_dispatcher
 
 
