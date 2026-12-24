@@ -346,7 +346,6 @@ def member_group_data(
             transactions=[dict(r) for r in con.execute('SELECT t.*,w.name AS wallet_name,w.address AS wallet_address FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE '+tx_where+' ORDER BY t.block_timestamp DESC,t.id DESC LIMIT ? OFFSET ?',tuple(tx_params+[transactions_limit,transactions_offset]))]
         if table_exists(con,'expenses') and 'group_id' in {r['name'] for r in con.execute('PRAGMA table_info("expenses")')}:
             ex_where='e.group_id=?'; ex_params=[group_id]
-            if wallet_id is not None: ex_where+=' AND e.wallet_id=?'; ex_params.append(wallet_id)
             expense_total=int(con.execute('SELECT COUNT(*) FROM expenses e WHERE '+ex_where,tuple(ex_params)).fetchone()[0])
             expenses=[dict(r) for r in con.execute('SELECT e.*,w.name AS wallet_name FROM expenses e LEFT JOIN wallets w ON w.id=e.wallet_id WHERE '+ex_where+' ORDER BY e.created_at DESC,e.id DESC LIMIT ? OFFSET ?',tuple(ex_params+[expenses_limit,expenses_offset]))]
         return {'wallets':wallets,'transactions':transactions,'expenses':expenses,'transaction_total':transaction_total,'expense_total':expense_total,'transactions_limit':transactions_limit,'transactions_offset':transactions_offset,'expenses_limit':expenses_limit,'expenses_offset':expenses_offset}
