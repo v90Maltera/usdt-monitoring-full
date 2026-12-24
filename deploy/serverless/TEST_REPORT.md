@@ -6,7 +6,7 @@ Result: **success**
 
 ## Automated checks
 
-- Python compileall across `app/`, `bot/`, `deploy/`, `tests/`, and root `main.py`: passed.
+- Python compileall across `app/`, `bot/`, `deploy/`, `tests/`, and Vercel `app/main.py` entrypoint: passed.
 - `bash -n deploy/ubuntu-install.sh`: passed.
 - `node --check web/app.js`: passed.
 - Frontend USDT formatter: 6 assertions passed.
