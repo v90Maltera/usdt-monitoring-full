@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse
 
 APP_DIR = Path(__file__).resolve().parent.parent
 RECEIPTS_DIR = APP_DIR / 'private_uploads' / 'expense_receipts'
+PAYOUT_PROOFS_DIR = APP_DIR / 'private_uploads' / 'payout_proofs'
 load_dotenv(APP_DIR / '.env')
 DB_PATH = Path(os.getenv('DB_PATH', str(APP_DIR / 'data' / 'majestic_usdt.sqlite3'))).expanduser()
 BOT_TOKEN = os.getenv('BOT_TOKEN', '').strip()
@@ -299,7 +300,12 @@ def get_groups(_: dict = Depends(admin)):
             if not title and table_exists(con,'payout_requests'):
                 row=con.execute("SELECT source_chat_title FROM payout_requests WHERE source_chat_id=? AND source_chat_title<>'' ORDER BY id DESC LIMIT 1",(gid,)).fetchone(); title=row[0] if row else None
             meta=registry.get(gid,{})
-            result.append({'id':gid,'title':title or str(gid),'wallets':ws,'wallet_count':len(ws),'chat_type':meta.get('chat_type'),'bot_status':meta.get('bot_status'),'can_bind':meta.get('bot_status') not in (None,'left','kicked'),'updated_at':meta.get('updated_at')})
+            wallet_balance_total=sum((Decimal(str(w.get('blockchain_balance') or '0')) for w in ws),Decimal('0'))
+            expense_total=Decimal('0')
+            if table_exists(con,'expenses') and 'group_id' in {x['name'] for x in con.execute('PRAGMA table_info("expenses")')}:
+                expense_rows=con.execute('SELECT amount FROM expenses WHERE group_id=?',(gid,)).fetchall()
+                expense_total=sum((Decimal(str(row['amount'] or '0')) for row in expense_rows),Decimal('0'))
+            result.append({'id':gid,'title':title or str(gid),'wallets':ws,'wallet_count':len(ws),'wallet_balance_total':format(wallet_balance_total,'f'),'expense_total':format(expense_total,'f'),'chat_type':meta.get('chat_type'),'bot_status':meta.get('bot_status'),'can_bind':meta.get('bot_status') not in (None,'left','kicked'),'updated_at':meta.get('updated_at')})
         return result
 
 @app.get('/api/v1/member/groups')
@@ -316,23 +322,69 @@ def member_groups(user: dict = Depends(current_user)):
             balance=sum((Decimal(str(w.get('blockchain_balance') or '0')) for w in wallets),Decimal(0))
             expense_total=Decimal('0')
             if table_exists(con,'expenses') and 'group_id' in {x['name'] for x in con.execute('PRAGMA table_info("expenses")')}:
-                row=con.execute('SELECT COALESCE(SUM(CAST(amount AS REAL)),0) FROM expenses WHERE group_id=?',(gid,)).fetchone()
-                expense_total=Decimal(str(row[0] or 0))
+                expense_rows=con.execute('SELECT amount FROM expenses WHERE group_id=?',(gid,)).fetchall()
+                expense_total=sum((Decimal(str(row['amount'] or '0')) for row in expense_rows),Decimal('0'))
             result.append({**dict(r),'wallets':wallets,'wallet_count':len(wallets),'wallet_balance_total':str(balance),'expense_total':str(expense_total)})
         return result
 
 @app.get('/api/v1/member/group-data')
-def member_group_data(group_id: int, user: dict = Depends(current_user)):
+def member_group_data(
+    group_id:int,
+    transactions_limit:int=Query(50,ge=1,le=100), transactions_offset:int=Query(0,ge=0),
+    expenses_limit:int=Query(50,ge=1,le=100), expenses_offset:int=Query(0,ge=0),
+    wallet_id:int|None=None, user:dict=Depends(current_user)
+):
     if not telegram_group_member(group_id,int(user['id'])): raise HTTPException(403,'You are not a member of this Telegram group')
     with connect() as con:
         wallets=[dict(r) for r in con.execute('SELECT id,name,address,blockchain_balance,balance_updated_at FROM wallets WHERE group_id=? ORDER BY id',(group_id,))]
-        transactions=[]
-        expenses=[]
+        if wallet_id is not None and not any(int(w['id'])==wallet_id for w in wallets): raise HTTPException(404,'Wallet not found in this group')
+        transactions=[]; expenses=[]; transaction_total=0; expense_total=0
         if table_exists(con,'transactions'):
-            transactions=[dict(r) for r in con.execute('SELECT t.*,w.name AS wallet_name,w.address AS wallet_address FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE w.group_id=? ORDER BY t.block_timestamp DESC LIMIT 50',(group_id,))]
+            tx_where='w.group_id=?'; tx_params=[group_id]
+            if wallet_id is not None: tx_where+=' AND t.wallet_id=?'; tx_params.append(wallet_id)
+            transaction_total=int(con.execute('SELECT COUNT(*) FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE '+tx_where,tuple(tx_params)).fetchone()[0])
+            transactions=[dict(r) for r in con.execute('SELECT t.*,w.name AS wallet_name,w.address AS wallet_address FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE '+tx_where+' ORDER BY t.block_timestamp DESC,t.id DESC LIMIT ? OFFSET ?',tuple(tx_params+[transactions_limit,transactions_offset]))]
         if table_exists(con,'expenses') and 'group_id' in {r['name'] for r in con.execute('PRAGMA table_info("expenses")')}:
-            expenses=[dict(r) for r in con.execute('SELECT e.*,w.name AS wallet_name FROM expenses e LEFT JOIN wallets w ON w.id=e.wallet_id WHERE e.group_id=? ORDER BY e.created_at DESC LIMIT 50',(group_id,))]
-        return {'wallets':wallets,'transactions':transactions,'expenses':expenses}
+            ex_where='e.group_id=?'; ex_params=[group_id]
+            expense_total=int(con.execute('SELECT COUNT(*) FROM expenses e WHERE '+ex_where,tuple(ex_params)).fetchone()[0])
+            expenses=[dict(r) for r in con.execute('SELECT e.*,w.name AS wallet_name FROM expenses e LEFT JOIN wallets w ON w.id=e.wallet_id WHERE '+ex_where+' ORDER BY e.created_at DESC,e.id DESC LIMIT ? OFFSET ?',tuple(ex_params+[expenses_limit,expenses_offset]))]
+        return {'wallets':wallets,'transactions':transactions,'expenses':expenses,'transaction_total':transaction_total,'expense_total':expense_total,'transactions_limit':transactions_limit,'transactions_offset':transactions_offset,'expenses_limit':expenses_limit,'expenses_offset':expenses_offset}
+
+@app.get('/api/v1/member/group-expense-requests')
+def member_group_expense_requests(
+    group_id:int, limit:int=Query(8,ge=1,le=50), offset:int=Query(0,ge=0), user:dict=Depends(current_user)
+):
+    if not telegram_group_member(group_id,int(user['id'])): raise HTTPException(403,'You are not a member of this Telegram group')
+    with connect() as con:
+        if not table_exists(con,'expense_requests'): return {'items':[],'total':0,'limit':limit,'offset':offset}
+        total=int(con.execute('SELECT COUNT(*) FROM expense_requests WHERE group_id=?',(group_id,)).fetchone()[0])
+        items=[dict(r) for r in con.execute('SELECT er.id,er.amount,er.note,er.status,er.created_at,er.decided_at,er.requester_name,er.wallet_id,w.name AS wallet_name FROM expense_requests er LEFT JOIN wallets w ON w.id=er.wallet_id WHERE er.group_id=? ORDER BY er.id DESC LIMIT ? OFFSET ?',(group_id,limit,offset))]
+        return {'items':items,'total':total,'limit':limit,'offset':offset}
+
+@app.post('/api/v1/member/wallets/{wallet_id}/refresh')
+def member_refresh_wallet_balance(wallet_id:int,user:dict=Depends(current_user)):
+    with connect() as con:
+        wallet=con.execute('SELECT id,name,address,group_id FROM wallets WHERE id=?',(wallet_id,)).fetchone()
+    if not wallet: raise HTTPException(404,'Wallet not found')
+    if wallet['group_id'] is None or not telegram_group_member(int(wallet['group_id']),int(user['id'])): raise HTTPException(403,'Wallet is not available in your Telegram groups')
+    owner_hex=tron_address_hex(str(wallet['address']))
+    contract_hex=tron_address_hex(USDT_CONTRACT)
+    if not owner_hex or not contract_hex: raise HTTPException(409,'Invalid stored TRON address or USDT contract')
+    payload={'owner_address':owner_hex,'contract_address':contract_hex,'function_selector':'balanceOf(address)','parameter':owner_hex[2:].lower().rjust(64,'0'),'visible':False}
+    headers={'Content-Type':'application/json','Accept':'application/json'}
+    if TRONGRID_API_KEY: headers['TRON-PRO-API-KEY']=TRONGRID_API_KEY
+    request=urllib.request.Request('https://api.trongrid.io/wallet/triggerconstantcontract',data=json.dumps(payload).encode(),headers=headers,method='POST')
+    try:
+        with urllib.request.urlopen(request,timeout=20) as response: body=json.loads(response.read().decode('utf-8'))
+        values=body.get('constant_result') or []
+        if body.get('result',{}).get('result') is False or not values: raise ValueError('TRONGrid did not return balanceOf result')
+        balance=Decimal(int(values[0],16))/Decimal(10**6)
+    except Exception as exc: raise HTTPException(502,f'Could not refresh TRON balance: {str(exc)[:180]}') from exc
+    now=int(time.time())
+    with write_connect() as con:
+        require_columns(con,'wallets',{'id','blockchain_balance','balance_updated_at'})
+        con.execute('UPDATE wallets SET blockchain_balance=?,balance_updated_at=? WHERE id=?',(format(balance,'f'),now,wallet_id))
+    return {'wallet_id':wallet_id,'balance':format(balance,'f'),'balance_updated_at':now}
 
 @app.get('/api/v1/transactions')
 def get_transactions(limit:int=Query(50,ge=1,le=200), offset:int=Query(0,ge=0), wallet_id:int|None=None, group_id:int|None=None, _:dict=Depends(admin)):
@@ -344,13 +396,49 @@ def get_transactions(limit:int=Query(50,ge=1,le=200), offset:int=Query(0,ge=0), 
     sql+=' ORDER BY t.block_timestamp DESC,t.id DESC LIMIT ? OFFSET ?'; params.extend([limit,offset])
     return rows(sql,tuple(params))
 
+@app.get('/api/v1/transactions/count')
+def count_transactions(wallet_id:int|None=None,group_id:int|None=None,_:dict=Depends(admin)):
+    sql='SELECT COUNT(*) FROM transactions t LEFT JOIN wallets w ON w.id=t.wallet_id'; where=[]; params=[]
+    if wallet_id is not None: where.append('t.wallet_id=?'); params.append(wallet_id)
+    if group_id is not None: where.append('w.group_id=?'); params.append(group_id)
+    if where: sql+=' WHERE '+' AND '.join(where)
+    with connect() as con: total=con.execute(sql,tuple(params)).fetchone()[0]
+    return {'total':int(total)}
+
 @app.get('/api/v1/expenses')
-def get_expenses(limit:int=Query(100,ge=1,le=500), offset:int=Query(0,ge=0), group_id:int|None=None, _:dict=Depends(admin)):
+def get_expenses(
+    limit:int=Query(100,ge=1,le=500), offset:int=Query(0,ge=0),
+    group_id:int|None=None, wallet_id:int|None=None,
+    period:str=Query('all',pattern='^(1|7|30|all)$'),
+    _:dict=Depends(admin)
+):
     sql='SELECT e.*,w.name AS wallet_name FROM expenses e LEFT JOIN wallets w ON w.id=e.wallet_id'
-    params=[]
-    if group_id is not None: sql+=' WHERE e.group_id=?'; params.append(group_id)
+    where=[]; params=[]
+    if group_id is not None: where.append('e.group_id=?'); params.append(group_id)
+    if wallet_id is not None: where.append('e.wallet_id=?'); params.append(wallet_id)
+    if period!='all':
+        seconds=int(period)*24*60*60
+        where.append('e.created_at>=?'); params.append(int(time.time())-seconds)
+    if where: sql+=' WHERE '+' AND '.join(where)
     sql+=' ORDER BY e.created_at DESC,e.id DESC LIMIT ? OFFSET ?'; params.extend([limit,offset])
     return rows(sql,tuple(params))
+
+@app.get('/api/v1/expenses/count')
+def count_expenses(
+    group_id:int|None=None, wallet_id:int|None=None,
+    period:str=Query('all',pattern='^(1|7|30|all)$'),
+    _:dict=Depends(admin)
+):
+    sql='SELECT COUNT(*) FROM expenses e'
+    where=[]; params=[]
+    if group_id is not None: where.append('e.group_id=?'); params.append(group_id)
+    if wallet_id is not None: where.append('e.wallet_id=?'); params.append(wallet_id)
+    if period!='all':
+        where.append('e.created_at>=?'); params.append(int(time.time())-int(period)*24*60*60)
+    if where: sql+=' WHERE '+' AND '.join(where)
+    with connect() as con:
+        total=con.execute(sql,tuple(params)).fetchone()[0]
+    return {'total':int(total)}
 
 @app.get('/api/v1/expenses/report')
 def expenses_report(period: str = Query('all', pattern='^(1|7|30|all)$'), group_id: int | None = None, wallet_id: int | None = None, _: dict = Depends(admin)):
@@ -409,13 +497,118 @@ def get_payout_requests(limit:int=Query(100,ge=1,le=500), offset:int=Query(0,ge=
     sql='SELECT * FROM payout_requests'; params=[]
     if status: sql+=' WHERE status=?'; params.append(status)
     sql+=' ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?'; params.extend([limit,offset])
-    return rows(sql,tuple(params))
+    result=rows(sql,tuple(params))
+    for item in result:
+        item['has_screenshot']=bool(item.get('screenshot_file_id') or local_payout_proof_for(int(item['id'])))
+    return result
 
 def local_receipt_for(request_id: int) -> Path | None:
     for suffix in ('.jpg','.jpeg','.png','.webp'):
         candidate = RECEIPTS_DIR / f'{request_id}{suffix}'
         if candidate.is_file(): return candidate
     return None
+
+def local_payout_proof_for(request_id: int) -> Path | None:
+    for suffix in ('.jpg','.jpeg','.png','.webp'):
+        candidate = PAYOUT_PROOFS_DIR / f'{request_id}{suffix}'
+        if candidate.is_file(): return candidate
+    return None
+
+@app.get('/api/v1/requests/payouts/count')
+def count_payout_requests(status:str|None=None,_:dict=Depends(admin)):
+    sql='SELECT COUNT(*) FROM payout_requests'; params=[]
+    if status: sql+=' WHERE status=?'; params.append(status)
+    with connect() as con: total=con.execute(sql,tuple(params)).fetchone()[0]
+    return {'total':int(total)}
+
+@app.get('/api/v1/requests/expenses/count')
+def count_expense_requests(status:str|None=None,_:dict=Depends(admin)):
+    sql='SELECT COUNT(*) FROM expense_requests'; params=[]
+    if status: sql+=' WHERE status=?'; params.append(status)
+    with connect() as con: total=con.execute(sql,tuple(params)).fetchone()[0]
+    return {'total':int(total)}
+
+@app.get('/api/v1/requests/payouts/{request_id}/proof')
+def get_payout_proof(request_id: int, user: dict = Depends(current_user)):
+    with connect() as con:
+        require_columns(con,'payout_requests',{'id','requester_id','source_chat_id','screenshot_file_id'})
+        row=con.execute('SELECT id,requester_id,source_chat_id,screenshot_file_id FROM payout_requests WHERE id=?',(request_id,)).fetchone()
+        if not row: raise HTTPException(404,'Payout request not found')
+        if not user.get('is_admin'):
+            if int(row['requester_id'] or 0) != int(user['id']): raise HTTPException(403,'You can only view proof for your own payout')
+            if not telegram_group_member(int(row['source_chat_id']),int(user['id'])): raise HTTPException(403,'You are not a member of this Telegram group')
+    path=local_payout_proof_for(request_id)
+    if path:
+        media={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp'}[path.suffix.lower()]
+        return FileResponse(path,media_type=media,filename=path.name,headers={'Cache-Control':'private, no-store'})
+    file_id=row['screenshot_file_id']
+    if file_id and not str(file_id).startswith('local:') and BOT_TOKEN:
+        try:
+            meta_url=f'https://api.telegram.org/bot{BOT_TOKEN}/getFile?{urllib.parse.urlencode({"file_id":file_id})}'
+            with urllib.request.urlopen(meta_url,timeout=10) as response: meta=json.loads(response.read().decode('utf-8'))
+            if not meta.get('ok'): raise RuntimeError('Telegram getFile failed')
+            remote_path=str(meta['result']['file_path'])
+            file_url=f'https://api.telegram.org/file/bot{BOT_TOKEN}/{urllib.parse.quote(remote_path,safe="/")}'
+            with urllib.request.urlopen(file_url,timeout=15) as response: image_bytes=response.read(8*1024*1024+1)
+            if len(image_bytes)>8*1024*1024: raise HTTPException(413,'Stored proof exceeds 8 MB')
+            suffix=Path(remote_path).suffix.lower()
+            media={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp'}.get(suffix,'application/octet-stream')
+            return Response(image_bytes,media_type=media,headers={'Cache-Control':'private, no-store','Content-Disposition':f'inline; filename=payout-proof{suffix}'})
+        except HTTPException: raise
+        except Exception as exc: raise HTTPException(502,'Could not retrieve payout proof from Telegram') from exc
+    raise HTTPException(404,'No payout proof is stored for this request')
+
+@app.post('/api/v1/requests/payouts/{request_id}/proof', status_code=200)
+def upload_payout_proof(
+    request_id: int,
+    screenshot: UploadFile = File(...),
+    user: dict = Depends(admin)
+):
+    content_type=screenshot.content_type or ''
+    allowed={'image/jpeg':('.jpg',b'\xff\xd8\xff'),'image/png':('.png',b'\x89PNG\r\n\x1a\n'),'image/webp':('.webp',None)}
+    if content_type not in allowed: raise HTTPException(422,'Proof must be JPG, PNG or WEBP')
+    image_bytes=screenshot.file.read(8*1024*1024+1)
+    if len(image_bytes)>8*1024*1024: raise HTTPException(413,'Proof must be 8 MB or smaller')
+    suffix,signature=allowed[content_type]
+    valid=(image_bytes.startswith(signature) if signature else len(image_bytes)>=12 and image_bytes[:4]==b'RIFF' and image_bytes[8:12]==b'WEBP')
+    if not valid: raise HTTPException(422,'Uploaded file content does not match its image format')
+    with connect() as con:
+        require_columns(con,'payout_requests',{'id','status','confirmation_admin_id','source_chat_id','wallet_address','amount','purpose','requester_id'})
+        row=con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone()
+        if not row: raise HTTPException(404,'Payout request not found')
+        if row['status']!='awaiting_confirmation': raise HTTPException(409,'Start payment confirmation before uploading proof')
+        if row['confirmation_admin_id'] not in (None,int(user['id'])): raise HTTPException(409,'Another administrator is confirming this payout')
+    PAYOUT_PROOFS_DIR.mkdir(parents=True,exist_ok=True)
+    final_path=PAYOUT_PROOFS_DIR/f'{request_id}{suffix}'
+    temp_path=PAYOUT_PROOFS_DIR/f'{request_id}{suffix}.tmp'
+    try:
+        temp_path.write_bytes(image_bytes)
+        temp_path.replace(final_path)
+    except OSError as exc:
+        try: temp_path.unlink(missing_ok=True)
+        except OSError: pass
+        raise HTTPException(507,'Could not securely store payout proof') from exc
+    now=int(time.time())
+    with write_connect() as con:
+        current=con.execute('SELECT status,confirmation_admin_id FROM payout_requests WHERE id=?',(request_id,)).fetchone()
+        if not current or current['status']!='awaiting_confirmation' or current['confirmation_admin_id'] not in (None,int(user['id'])):
+            try: final_path.unlink(missing_ok=True)
+            except OSError: pass
+            raise HTTPException(409,'Payout state changed while uploading proof')
+        con.execute("UPDATE payout_requests SET status='paid',paid_at=?,screenshot_file_id=?,tx_hash=NULL,admin_id=?,confirmation_admin_id=? WHERE id=?",
+                    (now,f'local:{final_path.name}',int(user['id']),int(user['id']),request_id))
+        result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
+    message=(f"✅ <b>ВЫПЛАТА ОТМЕЧЕНА ПО РУЧНОМУ ПОДТВЕРЖДЕНИЮ · #{request_id}</b>\n\n"
+             f"💰 Сумма: <b>{html_escape(str(result['amount']))} USDT</b>\n"
+             f"👛 Получатель: <code>{html_escape(str(result['wallet_address']))}</code>\n"
+             f"📝 Назначение: {html_escape(str(result['purpose'] or '—'))}\n"
+             "📸 Администратор приложил скриншот. Это ручное подтверждение, не проверка блокчейна.")
+    try:
+        telegram_send_photo(int(result['source_chat_id']),message,image_bytes,f'payout-proof-{request_id}{suffix}',content_type)
+        result['group_notification_sent']=True
+    except Exception:
+        result['group_notification_sent']=False
+    return result
 
 @app.get('/api/v1/requests/expenses/{request_id}/screenshot')
 def get_expense_screenshot(request_id: int, user: dict = Depends(current_user)):
@@ -885,6 +1078,8 @@ def my_requests(limit: int = Query(50,ge=1,le=200), user: dict = Depends(current
             out[key]=[dict(r) for r in found]
             if key=='expenses':
                 for item in out[key]: item['has_screenshot']=bool(item.get('screenshot_file_id') or local_receipt_for(int(item['id'])))
+            elif key=='payouts':
+                for item in out[key]: item['has_screenshot']=bool(item.get('screenshot_file_id') or local_payout_proof_for(int(item['id'])))
         return out
 
 # Serve the Telegram Mini App from the same origin as the API.

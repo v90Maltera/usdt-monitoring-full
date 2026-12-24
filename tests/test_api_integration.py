@@ -67,6 +67,7 @@ def load_app(monkeypatch, db_path: Path):
     spec.loader.exec_module(module)
     module.APP_DIR = db_path.parent
     module.RECEIPTS_DIR = db_path.parent / 'private_uploads' / 'expense_receipts'
+    module.PAYOUT_PROOFS_DIR = db_path.parent / 'private_uploads' / 'payout_proofs'
     module.telegram_group_member = lambda chat_id, user_id: True
     return module
 
@@ -87,11 +88,25 @@ def test_full_api_flow(tmp_path, monkeypatch):
     assert client.get('/api/v1/overview', headers=admin_headers).json()['counts']['wallets'] == 1
     assert client.get('/api/v1/member/groups', headers={'X-Dev-User':'1000'}).json()[0]['chat_id'] == -100123
     assert client.get('/api/v1/member/group-data?group_id=-100123', headers={'X-Dev-User':'1000'}).status_code == 200
-    assert client.get('/api/v1/groups', headers=admin_headers).json()[0]['title'] == 'Test Group'
-    assert client.get('/api/v1/groups', headers=admin_headers).json()[0]['can_bind'] is True
+    admin_groups = client.get('/api/v1/groups', headers=admin_headers).json()
+    assert admin_groups[0]['title'] == 'Test Group'
+    assert admin_groups[0]['can_bind'] is True
+    assert admin_groups[0]['wallet_balance_total'] == '123.45'
+    assert admin_groups[0]['expense_total'] == '0'
+    for amount in ('0.1', '0.2'):
+        created_group_expense = client.post('/api/v1/admin/expenses', headers=admin_headers, json={
+            'wallet_id': 1, 'amount': amount, 'note': 'Decimal precision check'
+        })
+        assert created_group_expense.status_code == 201
+    admin_group_after_expenses = client.get('/api/v1/groups', headers=admin_headers).json()[0]
+    assert admin_group_after_expenses['expense_total'] == '0.3'
+    member_group_after_expenses = client.get('/api/v1/member/groups', headers={'X-Dev-User':'1000'}).json()[0]
+    assert member_group_after_expenses['expense_total'] == '0.3'
     assert len(client.get('/api/v1/transactions', headers=admin_headers).json()) == 1
     assert len(client.get('/api/v1/transactions?wallet_id=1&group_id=-100123', headers=admin_headers).json()) == 1
     assert client.get('/api/v1/transactions?wallet_id=999', headers=admin_headers).json() == []
+    assert client.get('/api/v1/transactions/count?group_id=-100123', headers=admin_headers).json()['total'] == 1
+    assert client.get('/api/v1/transactions/count', headers={'X-Dev-User':'1000'}).status_code == 403
 
     module.telegram_send_message = lambda chat_id, message: 123
     module.telegram_pin_message = lambda chat_id, message_id: None
@@ -225,15 +240,47 @@ def test_member_scope_and_request_creation(tmp_path, monkeypatch):
     module.telegram_group_member = lambda chat_id, user_id: chat_id == -100123 and user_id == 1001
     assert client.get('/api/v1/member/group-data?group_id=-100123', headers=other_headers).status_code == 403
     assert client.get('/api/v1/member/groups', headers=other_headers).json() == []
+    assert client.get('/api/v1/member/group-data?group_id=-100123&wallet_id=999', headers=member_headers).status_code == 404
+    assert client.get('/api/v1/member/group-expense-requests?group_id=-100123', headers=member_headers).json()['total'] == 0
+    assert client.get('/api/v1/member/group-expense-requests?group_id=-100123', headers=other_headers).status_code == 403
+    class FakeBalanceResponse:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def read(self): return json.dumps({'result':{'result':True},'constant_result':['989680']}).encode()
+    monkeypatch.setattr(module.urllib.request,'urlopen',lambda *args,**kwargs:FakeBalanceResponse())
+    refreshed = client.post('/api/v1/member/wallets/1/refresh', headers=member_headers)
+    assert refreshed.status_code == 200 and refreshed.json()['balance'] == '10'
+    assert client.post('/api/v1/member/wallets/1/refresh', headers=other_headers).status_code == 403
 
     payout = client.post('/api/v1/requests/payouts', headers=member_headers, json={
         'group_id': -100123, 'wallet_address': tron_address(101), 'amount': '2.5', 'purpose': 'Member request'
     })
     assert payout.status_code == 201 and payout.json()['requester_id'] == 1001
+    assert client.get('/api/v1/requests/payouts/count', headers={'X-Dev-User':'999'}).json()['total'] == 1
+    assert client.get('/api/v1/requests/expenses/count', headers={'X-Dev-User':'999'}).json()['total'] == 0
+    module.telegram_send_message = lambda chat_id, message: 123
+    module.telegram_send_photo = lambda chat_id, caption, image_bytes, filename, content_type: (124, 'telegram-file-id')
+    admin_headers = {'X-Dev-User':'999'}
+    payout_id = payout.json()['id']
+    assert client.post(f'/api/v1/requests/payouts/{payout_id}/status', headers=admin_headers, json={'status':'awaiting_confirmation'}).status_code == 200
+    proof_png = b'\x89PNG\r\n\x1a\n' + b'manual-proof'
+    manual_paid = client.post(f'/api/v1/requests/payouts/{payout_id}/proof', headers=admin_headers,
+                              files={'screenshot':('proof.png',io.BytesIO(proof_png),'image/png')})
+    assert manual_paid.status_code == 200 and manual_paid.json()['status'] == 'paid'
+    assert manual_paid.json()['group_notification_sent'] is True
+    assert manual_paid.json()['tx_hash'] is None
+    assert client.get(f'/api/v1/requests/payouts/{payout_id}/proof', headers=member_headers).content == proof_png
+    assert client.get('/api/v1/requests/payouts', headers=admin_headers).json()[0]['has_screenshot'] is True
     expense = client.post('/api/v1/requests/expenses', headers=member_headers, data={
         'group_id': '-100123', 'amount': '1.25', 'note': 'Member expense'
     })
     assert expense.status_code == 201 and expense.json()['requester_id'] == 1001
+    group_requests = client.get('/api/v1/member/group-expense-requests?group_id=-100123&limit=1&offset=0', headers=member_headers)
+    assert group_requests.status_code == 200 and group_requests.json()['total'] == 1
+    assert group_requests.json()['items'][0]['note'] == 'Member expense'
+    group_data = client.get('/api/v1/member/group-data?group_id=-100123&transactions_limit=1&expenses_limit=1', headers=member_headers)
+    assert group_data.status_code == 200 and group_data.json()['transaction_total'] == 1
+    assert group_data.json()['expense_total'] == 0
 
     own = client.get('/api/v1/member/requests', headers=member_headers).json()
     other = client.get('/api/v1/member/requests', headers=other_headers).json()
@@ -276,6 +323,12 @@ def test_expense_reports_export_and_safe_delete(tmp_path, monkeypatch):
     assert report.json()['count'] == 1
     assert report.json()['total'] == '3.75'
     assert report.json()['by_wallet'][0]['name'] == 'Existing wallet'
+    filtered = client.get('/api/v1/expenses?group_id=-100123&wallet_id=1&period=all', headers=admin_headers)
+    assert filtered.status_code == 200 and len(filtered.json()) == 1
+    assert client.get('/api/v1/expenses/count?group_id=-100123&wallet_id=1&period=all', headers=admin_headers).json()['total'] == 1
+    assert client.get('/api/v1/expenses/count?wallet_id=999&period=all', headers=admin_headers).json()['total'] == 0
+    assert client.get('/api/v1/expenses/count?period=all', headers={'X-Dev-User':'1000'}).status_code == 403
+    assert client.get('/api/v1/expenses?wallet_id=999&period=all', headers=admin_headers).json() == []
 
     export = client.get('/api/v1/expenses/export?period=all', headers=admin_headers)
     assert export.status_code == 200
