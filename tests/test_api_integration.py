@@ -267,6 +267,8 @@ def test_member_scope_and_request_creation(tmp_path, monkeypatch):
     other_admin_headers = {'X-Dev-User':'998'}
     assert client.post(f'/api/v1/requests/payouts/{payout_id}/proof', headers=other_admin_headers,
                        files={'screenshot':('proof.png',io.BytesIO(proof_png),'image/png')}).status_code == 409
+    assert client.post(f'/api/v1/requests/payouts/{payout_id}/status', headers=other_admin_headers,
+                       json={'status':'paid','tx_hash':'a'*64}).status_code == 409
     manual_paid = client.post(f'/api/v1/requests/payouts/{payout_id}/proof', headers=admin_headers,
                               files={'screenshot':('proof.png',io.BytesIO(proof_png),'image/png')})
     assert manual_paid.status_code == 200 and manual_paid.json()['status'] == 'paid'
