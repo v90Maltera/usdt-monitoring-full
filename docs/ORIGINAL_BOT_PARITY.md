@@ -26,7 +26,7 @@ Source of truth: `bot/botTTT_ux_update.py` in this repository. This is an implem
 | Expense request status and notifications | Admin decisions, requester/group notifications; members can view paginated group request history | Present |
 | Payout request flow / `/request` | Member payout form, admin request queue | Present |
 | Payout cancel / start payment / TXID confirmation | Admin payout state machine and confirmed USDT TRC20 TXID validation | Present |
-| Payout screenshot confirmation | Admin uploads private screenshot after starting confirmation; marked as manual proof, separate from on-chain TXID verification; requester/admin can view it | Restored |
+| Payout screenshot confirmation | Admin uploads private screenshot after starting confirmation; it is published into the Telegram group and remains available to requester/admin in Mini App; marked as manual proof, separate from on-chain TXID verification | Restored |
 | Admin payout history and balance shortcuts | Admin transactions, wallets and reports screens | Review navigation parity |
 | `/cancel` | Explicit cancellation navigation on member request forms; modal forms provide close/cancel controls | Present |
 
@@ -58,5 +58,5 @@ Source of truth: `bot/botTTT_ux_update.py` in this repository. This is an implem
 - Admin expense journal filters by group, wallet and 24h/7d/30d/all period, with 50-row pagination, filtered counts and a group → wallet drill-down.
 - Admin transaction history and payout/expense request queues now use 50-row pages with server-side totals.
 - Added member group expense-request history, per-wallet balance refresh with membership enforcement, and role-specific in-app help plus form cancellation.
-- Legacy payout screenshot confirmation is restored as manual/unverified proof, stored privately and visible only to the requester/admin; TXID-based payment verification remains separate.
+- Legacy payout screenshot confirmation is restored: the private proof is stored, published to the Telegram group as a photo, and available to the requester/admin in Mini App; it is explicitly manual/unverified, separate from TXID verification.
 - GitHub Actions CI checks Python compilation, frontend JavaScript syntax and pytest integration tests.
