@@ -533,7 +533,7 @@ def get_payout_requests(limit:int=Query(100,ge=1,le=500), offset:int=Query(0,ge=
     sql+=' ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?'; params.extend([limit,offset])
     result=rows(sql,tuple(params))
     for item in result:
-        item['has_screenshot']=bool(item.get('screenshot_file_id') or local_payout_proof_for(int(item['id']),item.get('screenshot_file_id')))
+        item['has_screenshot']=payout_has_proof(item)
     return result
 
 def local_receipt_for(request_id: int) -> Path | None:
@@ -555,6 +555,12 @@ def local_payout_proof_for(request_id: int, screenshot_file_id: str | None = Non
         candidate = PAYOUT_PROOFS_DIR / f'{request_id}{suffix}'
         if candidate.is_file(): return candidate
     return None
+
+def payout_has_proof(item: dict) -> bool:
+    file_id=item.get('screenshot_file_id')
+    if file_id and str(file_id).startswith('local:'):
+        return local_payout_proof_for(int(item['id']),str(file_id)) is not None
+    return bool(file_id or local_payout_proof_for(int(item['id']),file_id))
 
 @app.get('/api/v1/requests/payouts/count')
 def count_payout_requests(status:str|None=None,_:dict=Depends(admin)):
@@ -1139,7 +1145,7 @@ def my_requests(limit: int = Query(50,ge=1,le=200), user: dict = Depends(current
                     out[key]=[{k:v for k,v in item.items() if k in allowed} for item in out[key]]
             elif key=='payouts':
                 for item in out[key]:
-                    item['has_screenshot']=bool(item.get('screenshot_file_id') or local_payout_proof_for(int(item['id']),item.get('screenshot_file_id')))
+                    item['has_screenshot']=payout_has_proof(item)
                 if not user.get('is_admin'):
                     allowed={'id','source_chat_id','source_chat_title','requester_name','wallet_address','amount','purpose','status','created_at','paid_at','tx_hash','has_screenshot'}
                     out[key]=[{k:v for k,v in item.items() if k in allowed} for item in out[key]]
