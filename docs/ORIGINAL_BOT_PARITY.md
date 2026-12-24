@@ -20,7 +20,7 @@ Source of truth: `bot/botTTT_ux_update.py` in this repository. This is an implem
 | Wallet history in group menu | Member group detail has a wallet selector filtering recent transaction history | Implemented in this branch |
 | `/expense` | Admin manual expense form | Present |
 | `/expenses` | Admin expense journal, reports, filters and CSV | Present |
-| Group expense browser (group → wallet → period → pages) | Admin expense journal filters by group, wallet and period; pagination remains to be added | Partially implemented |
+| Group expense browser (group → wallet → period → pages) | Admin expense journal filters by group, wallet and period, with 50-row pagination | Partially implemented — dedicated group → wallet drill-down remains |
 | `/deleteexpense` | Admin delete expense with confirmation | Present |
 | Member expense request + optional photo | Member form, private receipt storage, admin approve/reject | Present |
 | Expense request status and notifications | Admin decisions, requester/group notifications | Present |
@@ -44,7 +44,7 @@ Source of truth: `bot/botTTT_ux_update.py` in this repository. This is an implem
 
 ## Remaining work
 
-1. Add pagination and a dedicated group → wallet expense drill-down to the admin journal.
+1. Add a dedicated group → wallet expense drill-down to the admin journal (journal pagination is implemented).
 2. Review in-app help and cancellation UX against the original bot.
 3. Expand regression tests for every original bot operation and access boundary.
 4. Validate the real legacy SQLite database on a copy before production migration or deployment.
@@ -55,6 +55,6 @@ Source of truth: `bot/botTTT_ux_update.py` in this repository. This is an implem
 - Admin group API/UI exposes per-group wallet balance and expense totals.
 - Group expense totals use Python `Decimal` arithmetic rather than SQLite `REAL`, avoiding binary floating-point rounding.
 - Member group transaction history can be filtered by wallet.
-- Admin expense journal filters by group, wallet and 24h/7d/30d/all period.
+- Admin expense journal filters by group, wallet and 24h/7d/30d/all period, with 50-row pagination and a filtered count endpoint.
 - Legacy payout screenshot confirmation is restored as manual/unverified proof, stored privately and visible only to the requester/admin; TXID-based payment verification remains separate.
 - GitHub Actions CI checks Python compilation, frontend JavaScript syntax and pytest integration tests.
