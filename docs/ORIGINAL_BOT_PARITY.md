@@ -8,7 +8,7 @@ Source of truth: `bot/botTTT_ux_update.py` in this repository. This is an implem
 |---|---|---|
 | `/start`, `/app` | Telegram Mini App launch and authenticated session | Present |
 | `/registergroup`, `my_chat_member` | Group registry in `bot_groups`; admin Groups screen | Present |
-| `/help` | Mini App navigation and README/Telegram setup docs | Review in-app help copy |
+| `/help` | Role-specific in-app help screen with original bot command reference | Present |
 | Admin menu / `/menu` | Admin navigation: overview, wallets, groups, transactions, expenses, reports, requests | Present |
 | `/addwallet` | Admin wallet create modal + API | Present |
 | `/wallets` | Admin Wallets screen | Present |
@@ -17,18 +17,18 @@ Source of truth: `bot/botTTT_ux_update.py` in this repository. This is an implem
 | `/pinwallet` | Publish/pin wallet address API/UI | Present |
 | `/balance` and refresh-all | Admin manual TRONGrid balance refresh | Present |
 | `/transactions` | Admin transactions screen with group/wallet filters | Present |
-| Wallet history in group menu | Member group detail has a wallet selector filtering recent transaction history | Implemented in this branch |
+| Wallet balance/history in group menu | Member group detail supports per-wallet balance refresh and server-filtered, paginated transfer history | Present |
 | `/expense` | Admin manual expense form | Present |
 | `/expenses` | Admin expense journal, reports, filters and CSV | Present |
-| Group expense browser (group → wallet → period → pages) | Admin expense journal filters by group, wallet and period, with 50-row pagination and group → wallet → period navigation | Present |
+| Group expense browser (group → wallet → period → pages) | Admin group → wallet drill-down and period filters; member group expense journal is paginated | Present |
 | `/deleteexpense` | Admin delete expense with confirmation | Present |
 | Member expense request + optional photo | Member form, private receipt storage, admin approve/reject | Present |
-| Expense request status and notifications | Admin decisions, requester/group notifications | Present |
+| Expense request status and notifications | Admin decisions, requester/group notifications; members can view paginated group request history | Present |
 | Payout request flow / `/request` | Member payout form, admin request queue | Present |
 | Payout cancel / start payment / TXID confirmation | Admin payout state machine and confirmed USDT TRC20 TXID validation | Present |
 | Payout screenshot confirmation | Admin uploads private screenshot after starting confirmation; marked as manual proof, separate from on-chain TXID verification; requester/admin can view it | Restored |
 | Admin payout history and balance shortcuts | Admin transactions, wallets and reports screens | Review navigation parity |
-| `/cancel` | Form cancellation in Mini App | Review UX parity |
+| `/cancel` | Explicit cancellation navigation on member request forms; modal forms provide close/cancel controls | Present |
 
 ## Cross-cutting requirements
 
@@ -44,7 +44,7 @@ Source of truth: `bot/botTTT_ux_update.py` in this repository. This is an implem
 
 ## Remaining work
 
-1. Complete the member-side group balance/history/expense/request screens, including pagination and per-wallet refresh.
+1. Finish regression coverage for the member-side group screens and test live Telegram membership / TRONGrid refresh behavior.
 2. Review in-app help and cancellation UX against the original bot.
 3. Expand regression tests for every original bot operation and access boundary.
 4. Validate the real legacy SQLite database on a copy before production migration or deployment.
@@ -54,7 +54,8 @@ Source of truth: `bot/botTTT_ux_update.py` in this repository. This is an implem
 - Member request history exposes the requester's own stored expense receipt.
 - Admin group API/UI exposes per-group wallet balance and expense totals.
 - Group expense totals use Python `Decimal` arithmetic rather than SQLite `REAL`, avoiding binary floating-point rounding.
-- Member group transaction history can be filtered by wallet.
+- Member group balance can be refreshed per wallet; transaction history is filtered server-side by wallet and paginated; group expenses and group expense requests have pagination.
 - Admin expense journal filters by group, wallet and 24h/7d/30d/all period, with 50-row pagination, filtered counts and a group → wallet drill-down.
+- Added member group expense-request history, per-wallet balance refresh with membership enforcement, and role-specific in-app help plus form cancellation.
 - Legacy payout screenshot confirmation is restored as manual/unverified proof, stored privately and visible only to the requester/admin; TXID-based payment verification remains separate.
 - GitHub Actions CI checks Python compilation, frontend JavaScript syntax and pytest integration tests.
