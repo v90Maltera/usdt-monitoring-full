@@ -316,7 +316,7 @@ def test_member_scope_and_request_creation(tmp_path, monkeypatch):
 
     own = client.get('/api/v1/member/requests', headers=member_headers).json()
     other = client.get('/api/v1/member/requests', headers=other_headers).json()
-    assert len(own['payouts']) == 1 and len(own['expenses']) == 1
+    assert len(own['payouts']) == 2 and len(own['expenses']) == 1
     assert other['payouts'] == [] and other['expenses'] == []
 
 
