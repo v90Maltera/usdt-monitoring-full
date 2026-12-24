@@ -28,5 +28,7 @@ jobs:
           bash -n deploy/ubuntu-install.sh
       - name: Validate frontend JavaScript
         run: node --check web/app.js
+      - name: Test frontend USDT formatting
+        run: node tests/test_frontend_format.js
       - name: Run integration tests
         run: python -m pytest -q
