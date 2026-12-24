@@ -18,7 +18,11 @@ def online_backup(source: Path, destination: Path) -> None:
     if destination.exists():
         raise FileExistsError(f"Backup destination already exists: {destination}")
     src = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=15)
-    dst = sqlite3.connect(destination, timeout=15)
+    try:
+        dst = sqlite3.connect(destination, timeout=15)
+    except Exception:
+        src.close()
+        raise
     backup_error = None
     try:
         src.backup(dst)
