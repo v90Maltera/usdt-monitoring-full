@@ -68,17 +68,20 @@ def backup_database() -> Path:
     target = folder / f"{DB_PATH.stem}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S_%f')}.sqlite3"
     src = sqlite3.connect(database_read_uri(), uri=True, timeout=15)
     dst = sqlite3.connect(str(target), timeout=15)
+    backup_error=None
     try:
         src.backup(dst)
         integrity=dst.execute('PRAGMA integrity_check').fetchone()[0]
         if integrity!='ok': raise RuntimeError(f'Backup integrity check failed: {integrity}')
-    except Exception:
-        try: target.unlink(missing_ok=True)
-        except OSError: pass
-        raise
+    except Exception as exc:
+        backup_error=exc
     finally:
         dst.close()
         src.close()
+    if backup_error is not None:
+        try: target.unlink(missing_ok=True)
+        except OSError: pass
+        raise backup_error
     if os.name!='nt':
         try: target.chmod(0o600)
         except OSError: pass
