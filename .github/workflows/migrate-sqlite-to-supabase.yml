@@ -1,0 +1,56 @@
+name: Migrate SQLite data to Supabase
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_migration:
+        description: "Type YES to copy the existing SQLite data into the empty Supabase database"
+        required: true
+        type: choice
+        options:
+          - "NO"
+          - "YES"
+        default: "NO"
+
+permissions:
+  contents: read
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require explicit confirmation
+        shell: bash
+        env:
+          CONFIRM_MIGRATION: ${{ inputs.confirm_migration }}
+        run: |
+          if [[ "$CONFIRM_MIGRATION" != "YES" ]]; then
+            echo "Migration cancelled. Select YES only when you intend to copy the database."
+            exit 1
+          fi
+
+      - name: Checkout migration branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/serverless-no-vps
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install migration dependencies
+        run: python -m pip install "psycopg[binary]>=3.2,<4" "python-dotenv>=1,<2"
+
+      - name: Verify source database is present
+        shell: bash
+        run: |
+          test -s bot/majestic_usdt.sqlite3
+          test -s deploy/serverless/schema.sql
+          test -s deploy/serverless/migrate_sqlite_to_postgres.py
+
+      - name: Copy SQLite data to Supabase and verify row counts
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          python deploy/serverless/migrate_sqlite_to_postgres.py --db bot/majestic_usdt.sqlite3
