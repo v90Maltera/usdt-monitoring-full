@@ -215,7 +215,6 @@ def verify_telegram_init_data(init_data: str) -> dict[str, Any]:
         if len({key for key,_ in raw_pairs}) != len(raw_pairs): raise ValueError('duplicate initData key')
         pairs=dict(raw_pairs)
         received_hash=pairs.pop('hash')
-        pairs.pop('signature',None)
         if len(received_hash)!=64 or any(c not in '0123456789abcdefABCDEF' for c in received_hash): raise ValueError('invalid hash')
         auth_date=int(pairs.get('auth_date','0'))
     except Exception:
