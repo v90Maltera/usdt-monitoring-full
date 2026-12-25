@@ -1348,6 +1348,7 @@ async def _get_serverless_dispatcher():
     if _serverless_dispatcher is None:
         if not DATABASE_URL:
             raise HTTPException(503, "DATABASE_URL is required for Telegram webhook mode")
+        # The bot dispatcher intentionally exposes only /start; all operations live in the Mini App.
         from bot.botTTT_ux_update import PostgresFSMStorage, build_dispatcher
         _serverless_dispatcher = build_dispatcher(storage=PostgresFSMStorage())
     return _serverless_dispatcher
