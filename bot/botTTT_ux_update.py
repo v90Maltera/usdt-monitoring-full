@@ -663,7 +663,7 @@ async def cmd_open_app(message: Message):
     await message.answer("Открой веб-панель USDT MONITORING:", reply_markup=keyboard)
 
 async def cmd_start(message: Message, bot: Bot):
-    # Временное скрытие админского интерфейса: функции и обработчики сохранены.
+    # Временно скрываем старую reply-клавиатуру; админские функции и обработчики сохранены.
     is_private = message.chat.type == "private"
     app_keyboard = mini_app_keyboard() if is_private else None
     welcome_text = (
@@ -671,12 +671,13 @@ async def cmd_start(message: Message, bot: Bot):
         "Для продолжения работы откройте приложение"
     )
     if is_private:
-        # Снимаем ранее показанную постоянную reply-клавиатуру у всех пользователей.
-        await message.answer(welcome_text, reply_markup=ReplyKeyboardRemove())
+        # Telegram не позволяет объединить ReplyKeyboardRemove и inline-кнопку
+        # в одном сообщении, поэтому сначала явно убираем старую клавиатуру.
+        await message.answer("Административное меню временно отключено.", reply_markup=ReplyKeyboardRemove())
         if app_keyboard:
-            await message.answer(" ", reply_markup=app_keyboard)
+            await message.answer(welcome_text, reply_markup=app_keyboard)
         else:
-            await message.answer("Приложение временно недоступно. Попробуйте позже.")
+            await message.answer(welcome_text + "\n\nПриложение временно недоступно. Попробуйте позже.")
     else:
         await message.answer(welcome_text + "\n\nОткройте личный чат с ботом, чтобы запустить приложение.")
 
