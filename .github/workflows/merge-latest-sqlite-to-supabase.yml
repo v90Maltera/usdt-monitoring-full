@@ -1,0 +1,53 @@
+name: Merge latest SQLite into Supabase
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_sync:
+        description: "This will add/update rows in Supabase. Existing rows are never deleted."
+        required: true
+        type: choice
+        options:
+          - "NO"
+          - "YES"
+        default: "NO"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: usdt-monitoring-supabase-merge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require explicit confirmation
+        shell: bash
+        env:
+          CONFIRM: ${{ inputs.confirm_sync }}
+        run: |
+          if [[ "$CONFIRM" != "YES" ]]; then
+            echo "Sync cancelled. Choose YES to proceed."
+            exit 1
+          fi
+
+      - name: Checkout current branch and SQLite database
+        uses: actions/checkout@v4
+        with:
+          ref: feature/serverless-no-vps
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PostgreSQL driver
+        run: python -m pip install "psycopg[binary]>=3.2,<4"
+
+      - name: Validate and merge database
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          python deploy/serverless/merge_sqlite_into_postgres.py --db majestic_usdt.sqlite3
