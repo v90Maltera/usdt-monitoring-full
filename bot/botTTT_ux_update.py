@@ -21,7 +21,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.storage.base import BaseStorage, StorageKey
 from aiogram.types import (Message, CallbackQuery, ChatMemberUpdated, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup,
-                           KeyboardButton, ReplyKeyboardRemove, BufferedInputFile, WebAppInfo)
+                           KeyboardButton, ReplyKeyboardRemove, BufferedInputFile, WebAppInfo, BotCommand)
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -2880,12 +2880,12 @@ async def main():
         raise RuntimeError(f"Существующая SQLite-база не найдена: {DB_PATH}. Бот отказывается создавать пустую БД. Проверь DB_PATH.")
     init_db()
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    # Keep only the Mini App entry in Telegram's command menu.
+    await bot.set_my_commands([BotCommand(command="start", description="Открыть Mini App")])
     dp = build_dispatcher()
-    monitor_task = asyncio.create_task(monitor_loop(bot))
     try:
         await dp.start_polling(bot)
     finally:
-        monitor_task.cancel()
         await bot.session.close()
 
 if __name__ == "__main__":
