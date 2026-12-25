@@ -1016,7 +1016,8 @@ def set_payout_status(request_id: int, payload: dict = Body(...), user: dict = D
                 raise HTTPException(409,'Only the administrator who started confirmation can verify this payout')
             duplicate=con.execute("SELECT 1 FROM payout_requests WHERE lower(COALESCE(tx_hash,''))=? AND id<>? AND status='paid' LIMIT 1",(tx,request_id)).fetchone()
             if duplicate: raise HTTPException(409,'This TXID is already assigned to another paid request')
-            con.execute('UPDATE payout_requests SET status=?,paid_at=?,tx_hash=?,admin_id=? WHERE id=?',(status,now,tx,int(user['id']),request_id))        else:
+            con.execute('UPDATE payout_requests SET status=?,paid_at=?,tx_hash=?,admin_id=? WHERE id=?',(status,now,tx,int(user['id']),request_id))
+        else:
             con.execute('UPDATE payout_requests SET status=?,confirmation_admin_id=NULL,admin_id=? WHERE id=?',(status,int(user['id']),request_id))
         result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
     if status in {'paid','cancelled'}:
