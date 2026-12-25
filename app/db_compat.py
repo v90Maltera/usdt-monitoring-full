@@ -194,10 +194,10 @@ class PostgresCompatConnection:
         try:
             cur.executemany(translated, [tuple(item) for item in seq_of_params])
             return CompatCursor(cur)
-        except errors.IntegrityError as exc:
+        except psycopg.IntegrityError as exc:
             cur.close()
             raise sqlite3.IntegrityError(str(exc)) from exc
-        except errors.Error as exc:
+        except psycopg.Error as exc:
             cur.close()
             raise sqlite3.Error(str(exc)) from exc
 
