@@ -1022,14 +1022,15 @@ def create_payout(payload: dict = Body(...), user: dict = Depends(current_user))
 def record_payout_as_expense(con, payout, user, now: int):
     """Mirror a confirmed payout into the expense ledger exactly once."""
     require_columns(con,'expenses',{'wallet_id','amount','currency','category','note','created_at','created_by','created_by_name','group_id'})
-    marker=f"[PAYOUT_REQUEST:{int(payout['id'])}]"
-    note=(marker+" Выплата · "+str(payout['purpose'] or 'без назначения')).strip()[:1000]
+    marker=f"Выплата по заявке #{int(payout['id'])}"
+    note=(marker+" · "+str(payout['purpose'] or 'без назначения')).strip()[:1000]
     existing=con.execute('SELECT id FROM expenses WHERE note LIKE ? LIMIT 1',(marker+'%',)).fetchone()
     if existing:
         return int(existing['id'])
+    created_by=int(payout['admin_id'] or user['id'])
     cur=con.execute(
         'INSERT INTO expenses(wallet_id,amount,currency,category,note,created_at,created_by,created_by_name,group_id) VALUES(NULL,?,?,?,?,?,?,?,?)',
-        (str(payout['amount']),'USDT','выплата группы',note,now,int(user['id']),str(user.get('first_name') or 'Admin'),int(payout['source_chat_id']))
+        (str(payout['amount']),'USDT','выплата группы',note,now,created_by,'Администратор',int(payout['source_chat_id']))
     )
     return int(cur.lastrowid)
 
@@ -1041,7 +1042,7 @@ def backfill_paid_payout_expenses(user: dict = Depends(admin)):
         require_columns(con,'payout_requests',{'id','status','amount','purpose','source_chat_id'})
         paid=con.execute("SELECT * FROM payout_requests WHERE status='paid' ORDER BY id").fetchall()
         for payout in paid:
-            marker=f"[PAYOUT_REQUEST:{int(payout['id'])}]"
+            marker=f"Выплата по заявке #{int(payout['id'])}"
             exists=con.execute('SELECT 1 FROM expenses WHERE note LIKE ? LIMIT 1',(marker+'%',)).fetchone()
             if not exists:
                 record_payout_as_expense(con,payout,user,int(payout['paid_at'] or time.time()))
