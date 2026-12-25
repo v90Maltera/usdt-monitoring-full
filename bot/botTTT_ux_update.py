@@ -1,6 +1,7 @@
 import asyncio
 import csv
 import io
+import json
 import logging
 import os
 import re
@@ -18,8 +19,9 @@ from aiogram.filters import Command, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.fsm.storage.base import BaseStorage, StorageKey
 from aiogram.types import (Message, CallbackQuery, ChatMemberUpdated, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup,
-                           KeyboardButton, ReplyKeyboardRemove, BufferedInputFile, WebAppInfo)
+                           KeyboardButton, ReplyKeyboardRemove, BufferedInputFile, WebAppInfo, BotCommand)
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -36,6 +38,59 @@ ADDRESS_RE = re.compile(r"^T[1-9A-HJ-NP-Za-km-z]{33}$")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("majestic-usdt")
 
+
+
+class PostgresFSMStorage(BaseStorage):
+    """Persist aiogram FSM state in Supabase so serverless cold starts are safe."""
+
+    @staticmethod
+    def _key(key: StorageKey) -> str:
+        fields = (
+            getattr(key, "bot_id", 0), getattr(key, "chat_id", 0),
+            getattr(key, "user_id", 0), getattr(key, "thread_id", 0) or 0,
+            getattr(key, "business_connection_id", "") or "",
+            getattr(key, "destiny", "default") or "default",
+        )
+        return ":".join(str(value) for value in fields)
+
+    async def set_state(self, key: StorageKey, state=None) -> None:
+        value = state.state if hasattr(state, "state") else state
+        with db() as c:
+            c.execute(
+                """INSERT INTO bot_fsm_state(storage_key,state,data,updated_at)
+                   VALUES(?,?, '{}', ?) ON CONFLICT(storage_key)
+                   DO UPDATE SET state=excluded.state,updated_at=excluded.updated_at""",
+                (self._key(key), value, int(time.time())),
+            )
+
+    async def get_state(self, key: StorageKey):
+        with db() as c:
+            row = c.execute("SELECT state FROM bot_fsm_state WHERE storage_key=?", (self._key(key),)).fetchone()
+        return row["state"] if row else None
+
+    async def set_data(self, key: StorageKey, data: dict) -> None:
+        encoded = json.dumps(data or {}, ensure_ascii=False, separators=(",", ":"))
+        with db() as c:
+            c.execute(
+                """INSERT INTO bot_fsm_state(storage_key,state,data,updated_at)
+                   VALUES(?,NULL,?,?) ON CONFLICT(storage_key)
+                   DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at""",
+                (self._key(key), encoded, int(time.time())),
+            )
+
+    async def get_data(self, key: StorageKey) -> dict:
+        with db() as c:
+            row = c.execute("SELECT data FROM bot_fsm_state WHERE storage_key=?", (self._key(key),)).fetchone()
+        if not row:
+            return {}
+        try:
+            value = json.loads(row["data"] or "{}")
+            return value if isinstance(value, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+
+    async def close(self) -> None:
+        return None
 
 
 class ClientPayoutFlow(StatesGroup):
@@ -57,8 +112,12 @@ class AdminFlow(StatesGroup):
     expense_note = State()
 
 def db():
-    # API and the single TRON watcher share this SQLite file; wait for short
-    # transactions instead of failing immediately when the other process writes.
+    # Vercel/serverless mode uses shared Supabase Postgres; local development
+    # retains the original SQLite implementation without changing its behavior.
+    database_url = os.getenv("DATABASE_URL", "").strip()
+    if database_url:
+        from app.db_compat import connect_postgres
+        return connect_postgres(database_url)
     conn = sqlite3.connect(DB_PATH, timeout=15)
     conn.execute("PRAGMA busy_timeout=15000")
     conn.row_factory = sqlite3.Row
@@ -237,6 +296,23 @@ def init_db():
             bot_status TEXT NOT NULL DEFAULT 'member',
             added_by INTEGER,
             updated_at INTEGER NOT NULL
+        )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS wallet_monitor_state (
+            wallet_id INTEGER PRIMARY KEY,
+            last_txid TEXT NOT NULL DEFAULT '',
+            FOREIGN KEY(wallet_id) REFERENCES wallets(id)
+        )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS bot_fsm_state (
+            storage_key TEXT PRIMARY KEY,
+            state TEXT,
+            data TEXT NOT NULL DEFAULT '{}',
+            updated_at INTEGER NOT NULL
+        )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS telegram_update_receipts (
+            update_id INTEGER PRIMARY KEY,
+            received_at INTEGER NOT NULL,
+            processed_at INTEGER,
+            status TEXT NOT NULL DEFAULT 'processing'
         )""")
 
 def get_setting(key, default=None):
@@ -573,7 +649,11 @@ def mini_app_keyboard():
     if not WEBAPP_URL.startswith('https://'):
         return None
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="🚀 Открыть USDT MONITORING", web_app=WebAppInfo(url=WEBAPP_URL))
+        InlineKeyboardButton(
+            text="🚀 Открыть приложение",
+            web_app=WebAppInfo(url=WEBAPP_URL),
+            style="success",
+        )
     ]])
 
 async def cmd_open_app(message: Message):
@@ -587,44 +667,24 @@ async def cmd_open_app(message: Message):
     await message.answer("Открой веб-панель USDT MONITORING:", reply_markup=keyboard)
 
 async def cmd_start(message: Message, bot: Bot):
-    # Администраторы получают Telegram-панель; участники — кнопку запуска Mini App.
-    if message.chat.type == "private":
-        admin_ids = {x.strip() for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip()}
-        if not message.from_user or str(message.from_user.id) not in admin_ids:
-            keyboard=mini_app_keyboard()
-            if keyboard:
-                await message.answer("Добро пожаловать в USDT MONITORING. Открой приложение, чтобы увидеть свои рабочие группы и заявки.", reply_markup=keyboard)
-            else:
-                await message.answer("Mini App ещё не настроен. Попроси администратора указать WEBAPP_URL.", reply_markup=ReplyKeyboardRemove())
-            return
-    is_admin_user = await is_authorized_admin(message, bot)
-    # Reply-клавиатура показывается только в личке: в группе Telegram отображает её всем участникам.
-    markup = admin_reply_keyboard() if is_admin_user and message.chat.type == "private" else ReplyKeyboardRemove()
-    extra = "\n\nАдмин-меню находится внизу клавиатуры." if is_admin_user and message.chat.type == "private" else ""
-    welcome_text = (
-        "<b>USDT MONITOR</b>\n"
-        "<i>Мониторинг и учёт операций в сети TRC20</i>\n\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        "💰 <b>Контроль баланса</b>\n"
-        "Следите за балансами кошельков и поступлением средств.\n\n"
-        "📊 <b>Прозрачный учёт</b>\n"
-        "История переводов и ручные расходы ведутся отдельно.\n\n"
-        "🔐 <b>Управление кошельками</b>\n"
-        "Кошельки и их мониторинг доступны через меню бота.\n\n"
-        "💸 <b>Запросы выплат</b>\n"
-        "В группах можно отправлять запросы на выплату и прикладывать подтверждение операции.\n\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        "🤖 <b>Автоматический мониторинг</b>\n"
-        "Бот отслеживает переводы USDT TRC20.\n"
-        "Для пошаговых действий используйте кнопку «❌ Отмена», если передумали."
-        + ("\n\n🛠 <b>Админ-меню находится внизу клавиатуры.</b>" if is_admin_user and message.chat.type == "private" else "")
+    if message.chat.type != "private":
+        await message.answer(
+            "Добро пожаловать.\nДля продолжения использования мониторинга откройте личный чат с ботом."
+        )
+        return
+
+    text = (
+        '👋 '
+        '<b>Добро пожаловать!</b>\n\n'
+        '<b>Для продолжения использования мониторинга откройте приложение!</b>'
     )
-    await message.answer(welcome_text, reply_markup=markup)
-    if is_admin_user and message.chat.type == "private":
-        app_keyboard=mini_app_keyboard()
-        if app_keyboard:
-            await message.answer("Веб-панель доступна по кнопке:", reply_markup=app_keyboard)
-        await render_admin_home(message)
+    keyboard = mini_app_keyboard()
+    if keyboard:
+        await message.answer(text, reply_markup=keyboard)
+    else:
+        await message.answer(
+            text + "\n\nПриложение временно недоступно. Попробуйте позже."
+        )
 
 async def admin_menu_handler(message: Message, bot: Bot, state: FSMContext):
     if message.chat.type != "private":
@@ -2628,136 +2688,145 @@ async def payout_hash_handler(message: Message, bot: Bot):
         return
     await finish_payout_confirmation(message, bot, tx_hash=text.lower())
 
-async def monitor_loop(bot: Bot):
-    # При первом запуске для каждого кошелька фиксируем последнюю известную транзакцию,
-    # но не импортируем и не рассылаем старую историю. Дальше обрабатываем только то,
-    # что появилось выше сохранённой контрольной транзакции.
-    with db() as c:
-        c.execute("""CREATE TABLE IF NOT EXISTS wallet_monitor_state (
-            wallet_id INTEGER PRIMARY KEY,
-            last_txid TEXT NOT NULL DEFAULT '',
-            FOREIGN KEY(wallet_id) REFERENCES wallets(id)
-        )""")
-    await asyncio.sleep(3)
-    while True:
-        rows = wallets()
-        if rows:
+async def monitor_once(bot: Bot) -> dict:
+    """Run one bounded TRON scan; safe to invoke from a scheduled serverless request."""
+    totals = {"wallets": 0, "new_transactions": 0, "notifications": 0, "failed_wallets": 0}
+    wallet_rows = wallets()
+    totals["wallets"] = len(wallet_rows)
+    if not wallet_rows:
+        return totals
+
+    async with aiohttp.ClientSession() as session:
+        for wallet in wallet_rows:
             try:
-                async with aiohttp.ClientSession() as session:
-                    for wallet in rows:
-                        try:
-                            payload = await fetch_transfers(session, wallet["address"])
-                            transfers = payload.get("data") or []
-                            # API returns newest first. Keep only the configured USDT contract.
-                            transfers = [item for item in transfers
-                                         if (item.get("token_info") or {}).get("address", "").strip() == USDT_CONTRACT]
-                            if not transfers:
+                payload = await fetch_transfers(session, wallet["address"])
+                transfers = payload.get("data") or []
+                transfers = [
+                    item for item in transfers
+                    if (item.get("token_info") or {}).get("address", "").strip() == USDT_CONTRACT
+                ]
+                with db() as c:
+                    state = c.execute(
+                        "SELECT last_txid FROM wallet_monitor_state WHERE wallet_id=?",
+                        (wallet["id"],),
+                    ).fetchone()
+
+                if transfers:
+                    newest_txid = str(transfers[0].get("transaction_id", ""))
+                    if state is None:
+                        # First sight of a wallet: establish a cursor without importing
+                        # historic transfers or sending historic notifications.
+                        with db() as c:
+                            c.execute(
+                                "INSERT INTO wallet_monitor_state(wallet_id,last_txid) VALUES(?,?) "
+                                "ON CONFLICT(wallet_id) DO UPDATE SET last_txid=excluded.last_txid",
+                                (wallet["id"], newest_txid),
+                            )
+                    else:
+                        last_txid = state["last_txid"]
+                        new_transfers = []
+                        for item in transfers:  # newest first
+                            if str(item.get("transaction_id", "")) == last_txid:
+                                break
+                            new_transfers.append(item)
+
+                        for item in reversed(new_transfers):
+                            token = item.get("token_info") or {}
+                            txid = str(item.get("transaction_id", ""))
+                            from_addr = str(item.get("from", ""))
+                            to_addr = str(item.get("to", ""))
+                            raw = str(item.get("value", "0"))
+                            decimals = int(token.get("decimals", USDT_DECIMALS))
+                            amount = Decimal(raw) / (Decimal(10) ** decimals)
+                            timestamp = int(item.get("block_timestamp", 0))
+                            event_key = f"{txid}:{from_addr}:{to_addr}:{raw}:{timestamp}:{wallet['id']}"
+                            with db() as c:
+                                cur = c.execute(
+                                    """INSERT OR IGNORE INTO transactions
+                                       (wallet_id,txid,event_key,from_address,to_address,amount,block_timestamp,notified)
+                                       VALUES(?,?,?,?,?,?,?,0)""",
+                                    (wallet["id"], txid, event_key, from_addr, to_addr, str(amount), timestamp),
+                                )
+                                inserted = cur.rowcount == 1
+                                if not inserted:
+                                    existing = c.execute(
+                                        "SELECT notified FROM transactions WHERE event_key=?",
+                                        (event_key,),
+                                    ).fetchone()
+                                    if existing is None or int(existing["notified"] or 0) == 1:
+                                        continue
+
+                            incoming = to_addr.strip() == wallet["address"].strip()
+                            direction = "📥 ПОСТУПЛЕНИЕ USDT" if incoming else "📤 ИСХОДЯЩИЙ ПЕРЕВОД USDT"
+                            sign = "+" if incoming else "−"
+                            try:
                                 balance = await get_usdt_balance(session, wallet["address"])
                                 save_wallet_balance(wallet["id"], balance)
-                                continue
+                                balance_line = f"\\n💰 Текущий баланс: {money(balance)} USDT"
+                            except Exception as exc:
+                                log.warning("Balance refresh failed for %s: %s", wallet["name"], exc)
+                                balance_line = "\\n💰 Баланс: не удалось обновить, повторим проверку"
 
-                            with db() as c:
-                                state = c.execute(
-                                    "SELECT last_txid FROM wallet_monitor_state WHERE wallet_id=?",
-                                    (wallet["id"],)
-                                ).fetchone()
-
-                            newest_txid = str(transfers[0].get("transaction_id", ""))
-                            if state is None:
-                                # Первый запуск/новый кошелёк: запоминаем текущую верхушку истории,
-                                # не записывая старые переводы в историю бота и не отправляя уведомления.
-                                with db() as c:
-                                    c.execute(
-                                        "INSERT OR REPLACE INTO wallet_monitor_state(wallet_id,last_txid) VALUES(?,?)",
-                                        (wallet["id"], newest_txid)
+                            message_text = (
+                                f"{direction} (TRC20)\\n\\n"
+                                f"👛 Кошелёк: {wallet['name']}\\n"
+                                f"💵 Сумма: {sign}{money(amount)} USDT\\n"
+                                f"🕒 Время: {fmt_time(timestamp)}\\n"
+                                f"От: {from_addr}\\nКому: {to_addr}\\n"
+                                f"🔗 Транзакция: {explorer(txid)}"
+                                f"{balance_line}"
+                            )
+                            if wallet["group_id"] is not None:
+                                try:
+                                    await bot.send_message(
+                                        int(wallet["group_id"]), message_text,
+                                        disable_web_page_preview=True,
+                                    )
+                                    with db() as c:
+                                        c.execute(
+                                            "UPDATE transactions SET notified=1 WHERE event_key=?",
+                                            (event_key,),
+                                        )
+                                    totals["notifications"] += 1
+                                except Exception:
+                                    log.exception(
+                                        "Failed to notify group for wallet %s: %s",
+                                        wallet["name"], txid,
                                     )
                             else:
-                                last_txid = state["last_txid"]
-                                new_transfers = []
-                                found_cursor = False
-                                for item in transfers:  # newest first
-                                    if str(item.get("transaction_id", "")) == last_txid:
-                                        found_cursor = True
-                                        break
-                                    new_transfers.append(item)
-
-                                # Обрабатываем только новые события, от старых к новым.
-                                for item in reversed(new_transfers):
-                                    token = item.get("token_info") or {}
-                                    txid = str(item.get("transaction_id", ""))
-                                    from_addr = str(item.get("from", ""))
-                                    to_addr = str(item.get("to", ""))
-                                    raw = str(item.get("value", "0"))
-                                    decimals = int(token.get("decimals", USDT_DECIMALS))
-                                    amount = Decimal(raw) / (Decimal(10) ** decimals)
-                                    ts = int(item.get("block_timestamp", 0))
-                                    event_key = f"{txid}:{from_addr}:{to_addr}:{raw}:{ts}:{wallet['id']}"
-                                    with db() as c:
-                                        cur = c.execute(
-                                            """INSERT OR IGNORE INTO transactions(wallet_id,txid,event_key,from_address,to_address,amount,block_timestamp,notified)
-                                               VALUES(?,?,?,?,?,?,?,0)""",
-                                            (wallet["id"], txid, event_key, from_addr, to_addr, str(amount), ts)
-                                        )
-                                        inserted = cur.rowcount == 1
-                                        if not inserted:
-                                            existing = c.execute(
-                                                "SELECT notified FROM transactions WHERE event_key=?", (event_key,)
-                                            ).fetchone()
-                                            if existing is None or int(existing["notified"] or 0) == 1:
-                                                continue
-
-                                    incoming = to_addr.strip() == wallet["address"].strip()
-                                    direction = "📥 ПОСТУПЛЕНИЕ USDT" if incoming else "📤 ИСХОДЯЩИЙ ПЕРЕВОД USDT"
-                                    sign = "+" if incoming else "−"
-                                    try:
-                                        balance = await get_usdt_balance(session, wallet["address"])
-                                        save_wallet_balance(wallet["id"], balance)
-                                        balance_line = f"\n💰 Текущий баланс: {money(balance)} USDT"
-                                    except Exception as e:
-                                        log.warning("Balance refresh failed for %s: %s", wallet["name"], e)
-                                        balance_line = "\n💰 Баланс: не удалось обновить, повторим проверку"
-
-                                    text = (
-                                        f"{direction} (TRC20)\n\n"
-                                        f"👛 Кошелёк: {wallet['name']}\n"
-                                        f"💵 Сумма: {sign}{money(amount)} USDT\n"
-                                        f"🕒 Время: {fmt_time(ts)}\n"
-                                        f"От: {from_addr}\nКому: {to_addr}\n"
-                                        f"🔗 Транзакция: {explorer(txid)}"
-                                        f"{balance_line}"
-                                    )
-                                    if wallet["group_id"] is not None:
-                                        try:
-                                            await bot.send_message(int(wallet["group_id"]), text, disable_web_page_preview=True)
-                                            with db() as c:
-                                                c.execute("UPDATE transactions SET notified=1 WHERE event_key=?", (event_key,))
-                                        except Exception:
-                                            log.exception("Failed to notify group for wallet %s: %s", wallet["name"], txid)
-                                    else:
-                                        with db() as c:
-                                            c.execute("UPDATE transactions SET notified=1 WHERE event_key=?", (event_key,))
-
-                                # Сдвигаем курсор на самую новую транзакцию после обработки.
-                                # Если контрольная транзакция не попала в лимит API, всё равно
-                                # двигаемся вперёд, чтобы дальнейшие циклы не дублировали уведомления.
                                 with db() as c:
                                     c.execute(
-                                        "INSERT INTO wallet_monitor_state(wallet_id,last_txid) VALUES(?,?) "
-                                        "ON CONFLICT(wallet_id) DO UPDATE SET last_txid=excluded.last_txid",
-                                        (wallet["id"], newest_txid)
+                                        "UPDATE transactions SET notified=1 WHERE event_key=?",
+                                        (event_key,),
                                     )
+                            totals["new_transactions"] += 1
 
-                            balance = await get_usdt_balance(session, wallet["address"])
-                            save_wallet_balance(wallet["id"], balance)
-                        except asyncio.CancelledError:
-                            raise
-                        except Exception as e:
-                            log.exception("Monitor failed for wallet %s: %s", wallet["name"], e)
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                log.exception("Monitor cycle failed: %s", e)
+                    with db() as c:
+                        c.execute(
+                            "INSERT INTO wallet_monitor_state(wallet_id,last_txid) VALUES(?,?) "
+                            "ON CONFLICT(wallet_id) DO UPDATE SET last_txid=excluded.last_txid",
+                            (wallet["id"], newest_txid),
+                        )
+
+                balance = await get_usdt_balance(session, wallet["address"])
+                save_wallet_balance(wallet["id"], balance)
+            except Exception:
+                totals["failed_wallets"] += 1
+                log.exception("Monitor failed for wallet %s", wallet["name"])
+    return totals
+
+
+async def monitor_loop(bot: Bot):
+    await asyncio.sleep(3)
+    while True:
+        try:
+            await monitor_once(bot)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Monitor cycle failed")
         await asyncio.sleep(POLL_SECONDS)
+
 
 async def register_group_chat(chat_id: int, title: str, chat_type: str, bot_status: str, added_by: int | None = None):
     now = int(time.time())
@@ -2781,68 +2850,52 @@ async def cmd_register_group(message: Message, bot: Bot):
     if message.chat.type not in ("group", "supergroup"):
         await message.answer("Команду нужно вызвать в рабочей группе.")
         return
-    bot_status = "member"
     try:
         me = await bot.get_me()
         member = await bot.get_chat_member(message.chat.id, me.id)
-        bot_status = member.status
+        if member.status not in ("member", "administrator", "creator") and not (
+            member.status == "restricted" and getattr(member, "is_member", False)
+        ):
+            await message.answer("❌ Бот должен оставаться участником группы, чтобы зарегистрировать её.")
+            return
     except Exception:
-        log.warning("Could not inspect bot status in group %s", message.chat.id, exc_info=True)
-    await register_group_chat(message.chat.id, message.chat.title or str(message.chat.id),
-                              message.chat.type, bot_status, message.from_user.id if message.from_user else None)
-    await message.answer("✅ Группа зарегистрирована в USDT MONITORING. Теперь её можно выбрать в Mini App.")
+        log.warning("Could not verify bot membership in group %s", message.chat.id, exc_info=True)
+        await message.answer("❌ Не удалось проверить присутствие бота в группе. Попробуй ещё раз.")
+        return
 
+    # "approved" means the group was explicitly registered with /registergroup.
+    # Telegram's actual membership is checked above; the UI can now show Одобрена.
+    await register_group_chat(message.chat.id, message.chat.title or str(message.chat.id),
+                              message.chat.type, "approved",
+                              message.from_user.id if message.from_user else None)
+    await message.answer("✅ Группа одобрена и зарегистрирована в USDT MONITORING. Теперь её можно выбрать в Mini App.")
+
+
+def build_dispatcher(storage=None):
+    """The Mini App is the only user/admin interface; the bot only opens it via /start.
+
+    Group membership updates remain enabled so groups can be registered automatically.
+    Notifications about payout requests, payments and cancellations are sent by the API.
+    """
+    dp = Dispatcher(storage=storage or MemoryStorage())
+    dp.message.register(cmd_start, CommandStart())
+    dp.message.register(cmd_register_group, Command("registergroup", ignore_case=True))
+    dp.my_chat_member.register(bot_group_membership_changed)
+    return dp
 
 async def main():
     if not BOT_TOKEN:
         raise RuntimeError("BOT_TOKEN не задан. Скопируйте .env.example в .env и укажите токен.")
-    if not os.path.isfile(DB_PATH):
+    if not os.getenv("DATABASE_URL", "").strip() and not os.path.isfile(DB_PATH):
         raise RuntimeError(f"Существующая SQLite-база не найдена: {DB_PATH}. Бот отказывается создавать пустую БД. Проверь DB_PATH.")
     init_db()
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
-    dp = Dispatcher(storage=MemoryStorage())
-    dp.message.register(cmd_start, CommandStart())
-    dp.message.register(cmd_open_app, Command("app"))
-    dp.my_chat_member.register(bot_group_membership_changed)
-    dp.message.register(cmd_register_group, Command("registergroup"))
-    dp.message.register(admin_flow_handler, StateFilter(AdminFlow.add_wallet_name, AdminFlow.add_wallet_address, AdminFlow.delete_wallet_identifier, AdminFlow.expense_wallet, AdminFlow.expense_amount, AdminFlow.expense_note), F.text)
-    dp.message.register(client_expense_input, StateFilter(ClientExpenseFlow.amount_note), F.text)
-    dp.message.register(client_expense_photo, StateFilter(ClientExpenseFlow.photo), F.photo | F.text)
-    dp.message.register(admin_menu_handler, F.text.in_({"👛 Кошельки", "💰 Балансы", "🧾 Переводы", "📊 Расходы", "➕ Добавить кошелёк", "🗑 Удалить кошелёк", "✍️ Добавить расход", "🗑 Удалить расход", "📊 Расходы групп", "🔄 Обновить балансы"}))
-    dp.message.register(cmd_expense, Command("expense"))
-    dp.message.register(cmd_expenses, Command("expenses"))
-    dp.message.register(cmd_help, Command("help"))
-    dp.message.register(cmd_delete_expense, Command("deleteexpense"))
-    dp.message.register(cmd_addwallet, Command("addwallet"))
-    dp.message.register(cmd_wallets, Command("wallets"))
-    dp.message.register(cmd_delwallet, Command("delwallet"))
-    dp.message.register(cmd_balance, Command("balance"))
-    dp.message.register(cmd_transactions, Command("transactions"))
-    dp.message.register(cmd_setgroup, Command("setgroup"))
-    dp.message.register(cmd_pinwallet, Command("pinwallet"))
-    dp.message.register(cmd_menu, Command("menu"))
-    dp.message.register(client_payout_cancel, Command("cancel"), StateFilter(ClientPayoutFlow.wallet_address, ClientPayoutFlow.amount))
-    # Заявка на выплату в два шага: 1) адрес кошелька, 2) сумма и назначение.
-    dp.message.register(client_payout_address, StateFilter(ClientPayoutFlow.wallet_address), F.text)
-    dp.message.register(client_payout_amount, StateFilter(ClientPayoutFlow.amount), F.text)
-    dp.message.register(cmd_request, Command("request"))
-    dp.callback_query.register(admin_flow_callback, F.data.startswith("adminflow:"))
-    dp.callback_query.register(admin_ui_callback, F.data.startswith("adminui:"))
-    dp.callback_query.register(admin_wallet_delete_callback, F.data.startswith("adminwalletdel:"))
-    dp.callback_query.register(client_menu_callback, F.data.startswith("clientmenu:"))
-    dp.callback_query.register(payout_callback, F.data.startswith("payout:"))
-    dp.callback_query.register(expenses_callback, F.data.startswith("exp:"))
-    dp.callback_query.register(expenses_csv_callback, F.data.startswith("expcsv:"))
-    dp.callback_query.register(expense_delete_callback, F.data.startswith("expdel:"))
-    dp.callback_query.register(admin_group_expenses_callback, F.data.startswith("admingroupexp:"))
-    dp.callback_query.register(expense_request_callback, F.data.startswith("expreq:"))
-    dp.message.register(payout_photo_handler, F.photo)
-    dp.message.register(payout_hash_handler, F.text, F.chat.type == "private")
-    monitor_task = asyncio.create_task(monitor_loop(bot))
+    # Keep only the Mini App entry in Telegram's command menu.
+    await bot.set_my_commands([BotCommand(command="start", description="Открыть Mini App")])
+    dp = build_dispatcher()
     try:
         await dp.start_polling(bot)
     finally:
-        monitor_task.cancel()
         await bot.session.close()
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -68,10 +69,17 @@ def apply_bot_init_db(source: Path) -> None:
     found = {node.name for node in nodes}
     if found != required:
         raise RuntimeError(f"Could not locate bot schema functions: {sorted(required - found)}")
-    namespace = {"sqlite3": sqlite3, "DB_PATH": str(source)}
+    namespace = {"sqlite3": sqlite3, "DB_PATH": str(source), "os": os}
     module = ast.Module(body=nodes, type_ignores=[])
-    exec(compile(module, str(bot_source), "exec"), namespace)
-    namespace["init_db"]()
+    # A serverless DATABASE_URL may be present in the developer's .env. This
+    # migration must always operate on the SQLite COPY passed via --db.
+    saved_database_url = os.environ.pop("DATABASE_URL", None)
+    try:
+        exec(compile(module, str(bot_source), "exec"), namespace)
+        namespace["init_db"]()
+    finally:
+        if saved_database_url is not None:
+            os.environ["DATABASE_URL"] = saved_database_url
 
 
 def main() -> int:

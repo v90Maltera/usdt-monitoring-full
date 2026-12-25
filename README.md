@@ -143,3 +143,10 @@ sudo systemctl status usdt-monitoring-api usdt-monitoring-bot
 7. Не запускай старый бот параллельно с новым: Telegram polling даст `TelegramConflictError`, а два TRON monitor процесса могут дублировать работу.
 
 Сервисы разделены: API обслуживает Mini App, а только один экземпляр Telegram-бота опрашивает Telegram и TRON. SQLite-копия в `/opt/usdt-monitoring/data` становится рабочей; оригинал в `/root/bot/` сохраняй как резерв, пока не проверишь все данные.
+
+
+## No-VPS deployment (Vercel + Supabase Free)
+
+A separate in-progress serverless deployment path is being developed in `feature/serverless-no-vps`. It replaces local SQLite with Supabase PostgreSQL, changes Telegram polling to webhook delivery, and schedules TRON monitoring every five minutes with Supabase Cron.
+
+**Do not deploy this branch against production or import the live database until the migration and end-to-end tests are complete.** Follow [deploy/serverless/README.md](deploy/serverless/README.md) for the architecture, SQLite copy/import procedure, Vercel environment variables, Telegram webhook setup, and Supabase Cron configuration.

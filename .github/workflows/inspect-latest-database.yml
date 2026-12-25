@@ -1,0 +1,91 @@
+name: Inspect latest SQLite and Supabase
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_inspection:
+        description: "Confirm read-only inspection"
+        required: true
+        type: choice
+        options:
+          - "NO"
+          - "YES"
+        default: "NO"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require confirmation
+        shell: bash
+        env:
+          CONFIRM: ${{ inputs.confirm_inspection }}
+        run: |
+          if [[ "$CONFIRM" != "YES" ]]; then
+            echo "Inspection cancelled."
+            exit 1
+          fi
+
+      - name: Checkout latest database
+        uses: actions/checkout@v4
+        with:
+          ref: feature/serverless-no-vps
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install inspection dependency
+        run: python -m pip install "psycopg[binary]>=3.2,<4"
+
+      - name: Inspect SQLite and Supabase (read-only)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          python - <<'PY'
+          import json, os, sqlite3
+          from pathlib import Path
+          import psycopg
+
+          path = Path("majestic_usdt.sqlite3")
+          if not path.is_file() or path.stat().st_size == 0:
+              raise SystemExit("SQLite file is missing or empty")
+          src = sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True)
+          src.row_factory = sqlite3.Row
+          integrity = src.execute("PRAGMA integrity_check").fetchone()[0]
+          if integrity != "ok":
+              raise SystemExit(f"SQLite integrity_check failed: {integrity}")
+          source_tables = {}
+          for row in src.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"):
+              name = row["name"]
+              cols = [x["name"] for x in src.execute(f'PRAGMA table_info("{name}")')]
+              count = src.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0]
+              source_tables[name] = {"rows": count, "columns": cols}
+          unsupported = src.execute("SELECT type,name FROM sqlite_master WHERE type IN ('view','trigger') AND name NOT LIKE 'sqlite_%'").fetchall()
+          if unsupported:
+              raise SystemExit("Unsupported SQLite objects: " + json.dumps([tuple(x) for x in unsupported]))
+          dsn = os.environ["DATABASE_URL"].strip()
+          with psycopg.connect(dsn, sslmode="require", connect_timeout=15, prepare_threshold=None) as dst:
+              target_tables = {}
+              for name in ("settings","wallets","bot_groups","expenses","expense_requests","payout_requests","payout_admin_sessions","transactions","wallet_monitor_state","bot_fsm_state","telegram_update_receipts"):
+                  exists = dst.execute("SELECT to_regclass(%s)", (f"public.{name}",)).fetchone()[0]
+                  if exists:
+                      count = dst.execute(f'SELECT COUNT(*) FROM public."{name}"').fetchone()[0]
+                      cols = [r[0] for r in dst.execute("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name=%s ORDER BY ordinal_position", (name,))]
+                      target_tables[name] = {"rows": count, "columns": cols}
+                  else:
+                      target_tables[name] = {"missing": True}
+          report = {"sqlite_file": str(path), "sqlite_bytes": path.stat().st_size, "integrity_check": integrity, "source_tables": source_tables, "target_tables": target_tables}
+          Path("db-inspection.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+          print(json.dumps(report, ensure_ascii=False, indent=2))
+          PY
+
+      - name: Save inspection report
+        uses: actions/upload-artifact@v4
+        with:
+          name: database-inspection
+          path: db-inspection.json
+          retention-days: 7

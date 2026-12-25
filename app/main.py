@@ -19,6 +19,7 @@ RECEIPTS_DIR = APP_DIR / 'private_uploads' / 'expense_receipts'
 PAYOUT_PROOFS_DIR = APP_DIR / 'private_uploads' / 'payout_proofs'
 load_dotenv(APP_DIR / '.env')
 DB_PATH = Path(os.getenv('DB_PATH', str(APP_DIR / 'data' / 'majestic_usdt.sqlite3'))).expanduser()
+DATABASE_URL = os.getenv('DATABASE_URL', '').strip()
 BOT_TOKEN = os.getenv('BOT_TOKEN', '').strip()
 TRONGRID_API_KEY = os.getenv('TRONGRID_API_KEY', '').strip()
 USDT_CONTRACT = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'
@@ -36,7 +37,10 @@ def database_read_uri() -> str:
     return DB_PATH.expanduser().resolve().as_uri() + '?mode=ro'
 
 
-def connect() -> sqlite3.Connection:
+def connect():
+    if DATABASE_URL:
+        from app.db_compat import connect_postgres
+        return connect_postgres(DATABASE_URL, readonly=True)
     if not DB_PATH.is_file():
         raise HTTPException(503, f'Database file not found: {DB_PATH}. Copy the existing majestic_usdt.sqlite3; do not start with an empty database.')
     con = sqlite3.connect(database_read_uri(), uri=True, timeout=10)
@@ -97,6 +101,18 @@ def backup_database() -> Path:
 
 @contextmanager
 def write_connect():
+    if DATABASE_URL:
+        from app.db_compat import connect_postgres
+        con = connect_postgres(DATABASE_URL)
+        try:
+            yield con
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+        return
     if not DB_PATH.is_file():
         raise HTTPException(503, 'Existing database is missing; refusing to create an empty database')
     backup_database()
@@ -181,15 +197,17 @@ def verify_tron_payout(txid: str, recipient: str, amount: str) -> None:
         if transferred==expected: return
     raise HTTPException(422,'TXID is not a confirmed USDT TRC20 transfer to the requested address for the exact amount')
 
-
 def positive_amount(value: Any) -> str:
     try:
         n = Decimal(str(value).replace(',', '.'))
-        if not n.is_finite() or n <= 0 or max(0, -n.normalize().as_tuple().exponent) > 6: raise ValueError
-        formatted=format(n, 'f')
-        if len(formatted)>32: raise ValueError
+        if not n.is_finite() or n <= 0 or max(0, -n.normalize().as_tuple().exponent) > 6:
+            raise ValueError
+        formatted = format(n, 'f')
+        if len(formatted) > 32:
+            raise ValueError
         return formatted
-    except Exception: raise HTTPException(422, 'Amount must be a positive decimal')
+    except Exception:
+        raise HTTPException(422, 'Amount must be a positive decimal')
 
 def verify_telegram_init_data(init_data: str) -> dict[str, Any]:
     if not BOT_TOKEN:
@@ -199,7 +217,6 @@ def verify_telegram_init_data(init_data: str) -> dict[str, Any]:
         if len({key for key,_ in raw_pairs}) != len(raw_pairs): raise ValueError('duplicate initData key')
         pairs=dict(raw_pairs)
         received_hash=pairs.pop('hash')
-        pairs.pop('signature',None)
         if len(received_hash)!=64 or any(c not in '0123456789abcdefABCDEF' for c in received_hash): raise ValueError('invalid hash')
         auth_date=int(pairs.get('auth_date','0'))
     except Exception:
@@ -258,6 +275,9 @@ def dev_config(request: Request):
 @app.get('/health')
 def health():
     with connect() as con:
+        if DATABASE_URL:
+            con.execute('SELECT 1').fetchone()
+            return {'status': 'ok', 'database': 'supabase-postgres', 'integrity_check': 'managed-by-postgres', 'read_only': True}
         integrity = con.execute('PRAGMA integrity_check').fetchone()[0]
         return {'status': 'ok' if integrity == 'ok' else 'error', 'database': DB_PATH.name, 'integrity_check': integrity, 'read_only': True}
 
@@ -274,7 +294,8 @@ def database_audit(_: dict = Depends(admin)):
             cols = [dict(c) for c in con.execute(f'PRAGMA table_info("{name}")')]
             indexes = [dict(i) for i in con.execute(f'PRAGMA index_list("{name}")')]
             tables[name] = {'count': count_table(con, name), 'columns': cols, 'indexes': indexes}
-        return {'database': DB_PATH.name, 'integrity_check': con.execute('PRAGMA integrity_check').fetchone()[0], 'tables': tables}
+        integrity = 'managed-by-postgres' if DATABASE_URL else con.execute('PRAGMA integrity_check').fetchone()[0]
+        return {'database': 'supabase-postgres' if DATABASE_URL else DB_PATH.name, 'integrity_check': integrity, 'tables': tables}
 
 @app.get('/api/v1/overview')
 def overview(_: dict = Depends(admin)):
@@ -312,10 +333,11 @@ def telegram_group_member(chat_id: int, user_id: int) -> bool:
 @app.get('/api/v1/groups')
 def get_groups(_: dict = Depends(admin)):
     with connect() as con:
+        # The visible group directory contains active registrations and wallet-linked groups.
+        # Historical expenses and payout requests retain their group IDs independently.
         ids=set()
-        for table,col in [('wallets','group_id'),('expenses','group_id'),('expense_requests','group_id'),('payout_requests','source_chat_id')]:
-            if table_exists(con,table) and col in {x['name'] for x in con.execute(f'PRAGMA table_info("{table}")')}:
-                ids.update(int(r[0]) for r in con.execute(f'SELECT DISTINCT "{col}" FROM "{table}" WHERE "{col}" IS NOT NULL'))
+        if table_exists(con,'wallets') and 'group_id' in {x['name'] for x in con.execute('PRAGMA table_info("wallets")')}:
+            ids.update(int(r[0]) for r in con.execute('SELECT DISTINCT group_id FROM wallets WHERE group_id IS NOT NULL'))
         registry={}
         if table_exists(con,'bot_groups'):
             for r in con.execute("SELECT chat_id,title,chat_type,bot_status,updated_at FROM bot_groups WHERE bot_status NOT IN ('left','kicked')"):
@@ -335,6 +357,25 @@ def get_groups(_: dict = Depends(admin)):
                 expense_total=sum((Decimal(str(row['amount'] or '0')) for row in expense_rows),Decimal('0'))
             result.append({'id':gid,'title':title or str(gid),'wallets':ws,'wallet_count':len(ws),'wallet_balance_total':format(wallet_balance_total,'f'),'expense_total':format(expense_total,'f'),'chat_type':meta.get('chat_type'),'bot_status':meta.get('bot_status'),'can_bind':meta.get('bot_status') not in (None,'left','kicked'),'updated_at':meta.get('updated_at')})
         return result
+
+
+@app.delete('/api/v1/groups/{group_id}')
+def delete_group(group_id: int, _: dict = Depends(admin)):
+    """Remove a group from the directory and unlink its wallets without deleting financial history."""
+    with write_connect() as con:
+        if not table_exists(con,'bot_groups'):
+            raise HTTPException(404,'Group not found')
+        row=con.execute('SELECT chat_id FROM bot_groups WHERE chat_id=?',(group_id,)).fetchone()
+        wallet_count=0
+        if table_exists(con,'wallets') and 'group_id' in {x['name'] for x in con.execute('PRAGMA table_info("wallets")')}:
+            wallet_count=con.execute('SELECT COUNT(*) FROM wallets WHERE group_id=?',(group_id,)).fetchone()[0]
+            con.execute('UPDATE wallets SET group_id=NULL WHERE group_id=?',(group_id,))
+        if row:
+            con.execute('DELETE FROM bot_groups WHERE chat_id=?',(group_id,))
+        elif not wallet_count:
+            raise HTTPException(404,'Group not found')
+    return {'deleted':group_id,'unlinked_wallets':wallet_count,'history_preserved':True}
+
 
 @app.get('/api/v1/member/groups')
 def member_groups(user: dict = Depends(current_user)):
@@ -378,10 +419,8 @@ def member_group_data(
             expense_total=int(con.execute('SELECT COUNT(*) FROM expenses e WHERE '+ex_where,tuple(ex_params)).fetchone()[0])
             expenses=[dict(r) for r in con.execute('SELECT e.*,w.name AS wallet_name FROM expenses e LEFT JOIN wallets w ON w.id=e.wallet_id WHERE '+ex_where+' ORDER BY e.created_at DESC,e.id DESC LIMIT ? OFFSET ?',tuple(ex_params+[expenses_limit,expenses_offset]))]
         return {'wallets':wallets,'wallet_balance_total':format(wallet_balance_total,'f'),'transactions':transactions,'expenses':expenses,'transaction_total':transaction_total,'expense_total':expense_total,'transactions_limit':transactions_limit,'transactions_offset':transactions_offset,'expenses_limit':expenses_limit,'expenses_offset':expenses_offset}
-
 @app.get('/api/v1/member/group-expense-requests')
-def member_group_expense_requests(
-    group_id:int, limit:int=Query(8,ge=1,le=50), offset:int=Query(0,ge=0), user:dict=Depends(current_user)
+def member_group_expense_requests(    group_id:int, limit:int=Query(8,ge=1,le=50), offset:int=Query(0,ge=0), user:dict=Depends(current_user)
 ):
     if not telegram_group_member(group_id,int(user['id'])): raise HTTPException(403,'You are not a member of this Telegram group')
     with connect() as con:
@@ -563,6 +602,36 @@ def payout_has_proof(item: dict) -> bool:
         return local_payout_proof_for(int(item['id']),str(file_id)) is not None
     return bool(file_id or local_payout_proof_for(int(item['id']),file_id))
 
+
+@app.delete('/api/v1/requests/payouts/{request_id}')
+def delete_payout_request(request_id: int, _: dict = Depends(admin)):
+    proof_path=None
+    with write_connect() as con:
+        require_columns(con,'payout_requests',{'id','screenshot_file_id'})
+        row=con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone()
+        if not row: raise HTTPException(404,'Payout request not found')
+        proof_path=local_payout_proof_for(request_id,row['screenshot_file_id'])
+        con.execute('DELETE FROM payout_requests WHERE id=?',(request_id,))
+    if proof_path:
+        try: proof_path.unlink(missing_ok=True)
+        except OSError: pass
+    return {'deleted':request_id}
+
+
+@app.delete('/api/v1/requests/expenses/{request_id}')
+def delete_expense_request(request_id: int, _: dict = Depends(admin)):
+    receipt_path=None
+    with write_connect() as con:
+        require_columns(con,'expense_requests',{'id'})
+        row=con.execute('SELECT * FROM expense_requests WHERE id=?',(request_id,)).fetchone()
+        if not row: raise HTTPException(404,'Expense request not found')
+        receipt_path=local_receipt_for(request_id)
+        con.execute('DELETE FROM expense_requests WHERE id=?',(request_id,))
+    if receipt_path:
+        try: receipt_path.unlink(missing_ok=True)
+        except OSError: pass
+    return {'deleted':request_id}
+
 @app.get('/api/v1/requests/payouts/count')
 def count_payout_requests(status:str|None=None,_:dict=Depends(admin)):
     sql='SELECT COUNT(*) FROM payout_requests'; params=[]
@@ -580,32 +649,44 @@ def count_expense_requests(status:str|None=None,_:dict=Depends(admin)):
 @app.get('/api/v1/requests/payouts/{request_id}/proof')
 def get_payout_proof(request_id: int, user: dict = Depends(current_user)):
     with connect() as con:
-        require_columns(con,'payout_requests',{'id','requester_id','source_chat_id','screenshot_file_id'})
-        row=con.execute('SELECT id,requester_id,source_chat_id,screenshot_file_id FROM payout_requests WHERE id=?',(request_id,)).fetchone()
-        if not row: raise HTTPException(404,'Payout request not found')
+        require_columns(con, 'payout_requests', {'id', 'requester_id', 'source_chat_id', 'screenshot_file_id'})
+        row = con.execute(
+            'SELECT id,requester_id,source_chat_id,screenshot_file_id FROM payout_requests WHERE id=?',
+            (request_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, 'Payout request not found')
         if not user.get('is_admin'):
-            if int(row['requester_id'] or 0) != int(user['id']): raise HTTPException(403,'You can only view proof for your own payout')
-            if not telegram_group_member(int(row['source_chat_id']),int(user['id'])): raise HTTPException(403,'You are not a member of this Telegram group')
-    path=local_payout_proof_for(request_id,row['screenshot_file_id'])
+            if int(row['requester_id'] or 0) != int(user['id']):
+                raise HTTPException(403, 'You can only view proof for your own payout')
+            if not telegram_group_member(int(row['source_chat_id']), int(user['id'])):
+                raise HTTPException(403, 'You are not a member of this Telegram group')
+    path = local_payout_proof_for(request_id, row['screenshot_file_id'])
     if path:
-        media={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp'}[path.suffix.lower()]
-        return FileResponse(path,media_type=media,filename=path.name,headers={'Cache-Control':'private, no-store'})
-    file_id=row['screenshot_file_id']
+        media = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp'}[path.suffix.lower()]
+        return FileResponse(path, media_type=media, filename=path.name, headers={'Cache-Control': 'private, no-store'})
+    file_id = row['screenshot_file_id']
     if file_id and not str(file_id).startswith('local:') and BOT_TOKEN:
         try:
-            meta_url=f'https://api.telegram.org/bot{BOT_TOKEN}/getFile?{urllib.parse.urlencode({"file_id":file_id})}'
-            with urllib.request.urlopen(meta_url,timeout=10) as response: meta=json.loads(response.read().decode('utf-8'))
-            if not meta.get('ok'): raise RuntimeError('Telegram getFile failed')
-            remote_path=str(meta['result']['file_path'])
-            file_url=f'https://api.telegram.org/file/bot{BOT_TOKEN}/{urllib.parse.quote(remote_path,safe="/")}'
-            with urllib.request.urlopen(file_url,timeout=15) as response: image_bytes=response.read(8*1024*1024+1)
-            if len(image_bytes)>8*1024*1024: raise HTTPException(413,'Stored proof exceeds 8 MB')
-            suffix=Path(remote_path).suffix.lower()
-            media={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp'}.get(suffix,'application/octet-stream')
-            return Response(image_bytes,media_type=media,headers={'Cache-Control':'private, no-store','Content-Disposition':f'inline; filename=payout-proof{suffix}'})
-        except HTTPException: raise
-        except Exception as exc: raise HTTPException(502,'Could not retrieve payout proof from Telegram') from exc
-    raise HTTPException(404,'No payout proof is stored for this request')
+            meta_url = f'https://api.telegram.org/bot{BOT_TOKEN}/getFile?{urllib.parse.urlencode({"file_id": file_id})}'
+            with urllib.request.urlopen(meta_url, timeout=10) as response:
+                meta = json.loads(response.read().decode('utf-8'))
+            if not meta.get('ok'):
+                raise RuntimeError('Telegram getFile failed')
+            remote_path = str(meta['result']['file_path'])
+            file_url = f'https://api.telegram.org/file/bot{BOT_TOKEN}/{urllib.parse.quote(remote_path, safe="/")}'
+            with urllib.request.urlopen(file_url, timeout=15) as response:
+                image_bytes = response.read(8 * 1024 * 1024 + 1)
+            if len(image_bytes) > 8 * 1024 * 1024:
+                raise HTTPException(413, 'Stored proof exceeds 8 MB')
+            suffix = Path(remote_path).suffix.lower()
+            media = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp'}.get(suffix, 'application/octet-stream')
+            return Response(image_bytes, media_type=media, headers={'Cache-Control': 'private, no-store', 'Content-Disposition': f'inline; filename=payout-proof{suffix}'})
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(404, 'Скриншот недоступен в Telegram. Данные выплаты сохранены.') from exc
+    raise HTTPException(404, 'No payout proof is stored for this request')
 
 @app.post('/api/v1/requests/payouts/{request_id}/proof', status_code=200)
 def upload_payout_proof(
@@ -630,6 +711,33 @@ def upload_payout_proof(
             raise HTTPException(409,'An administrator must start confirmation before uploading proof')
         if int(row['confirmation_admin_id']) != int(user['id']):
             raise HTTPException(409,'Only the administrator who started confirmation can upload proof')
+    if DATABASE_URL:
+        now=int(time.time())
+        message=(f"✅ <b>ВЫПЛАТА ОТМЕЧЕНА ПО РУЧНОМУ ПОДТВЕРЖДЕНИЮ · #{request_id}</b>\n\n"
+                 f"💰 Сумма: <b>{html_escape(str(row['amount']))} USDT</b>\n"
+                 f"👛 Получатель: <code>{html_escape(str(row['wallet_address']))}</code>\n"
+                 f"📝 Назначение: {html_escape(str(row['purpose'] or '—'))}\n"
+                 "📸 Администратор приложил скриншот. Это ручное подтверждение, не проверка блокчейна.")
+        try:
+            _, file_id = telegram_send_photo(
+                int(row['source_chat_id']), message, image_bytes,
+                f'payout-proof-{request_id}{suffix}', content_type,
+            )
+            if not file_id:
+                raise RuntimeError("Telegram did not return a photo file_id")
+        except Exception as exc:
+            raise HTTPException(502,'Could not publish payout proof to Telegram') from exc
+        with write_connect() as con:
+            current=con.execute('SELECT status,confirmation_admin_id FROM payout_requests WHERE id=?',(request_id,)).fetchone()
+            if not current or current['status']!='awaiting_confirmation' or current['confirmation_admin_id'] is None or int(current['confirmation_admin_id']) != int(user['id']):
+                raise HTTPException(409,'Payout state changed or confirmation belongs to another administrator')
+            con.execute("UPDATE payout_requests SET status='paid',paid_at=?,screenshot_file_id=?,tx_hash=NULL,admin_id=?,confirmation_admin_id=? WHERE id=?",
+                        (now,file_id,int(user['id']),int(user['id']),request_id))
+            record_payout_as_expense(con,row,user,now)
+            result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
+        result['group_notification_sent']=True
+        result['proof_storage']='telegram'
+        return result
     unique_name=f'{request_id}-{time.time_ns()}{suffix}'
     final_path=PAYOUT_PROOFS_DIR/unique_name
     temp_path=PAYOUT_PROOFS_DIR/f'{unique_name}.tmp'
@@ -650,6 +758,7 @@ def upload_payout_proof(
                 raise HTTPException(409,'Payout state changed or confirmation belongs to another administrator')
             con.execute("UPDATE payout_requests SET status='paid',paid_at=?,screenshot_file_id=?,tx_hash=NULL,admin_id=?,confirmation_admin_id=? WHERE id=?",
                         (now,f'local:{final_path.name}',int(user['id']),int(user['id']),request_id))
+            record_payout_as_expense(con,row,user,now)
             result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
     except Exception:
         # A file without a committed DB reference is an orphan; do not leave it behind.
@@ -747,21 +856,28 @@ def refresh_wallet_balances(_: dict = Depends(admin)):
 @app.post('/api/v1/admin/wallets/{wallet_id}/pin')
 def pin_wallet_in_group(wallet_id: int, _: dict = Depends(admin)):
     with connect() as con:
-        row=con.execute('SELECT id,name,address,group_id FROM wallets WHERE id=?',(wallet_id,)).fetchone()
-    if not row: raise HTTPException(404,'Wallet not found')
-    if row['group_id'] is None: raise HTTPException(409,'Bind this wallet to a Telegram group first')
-    message=(f"👛 <b>КОШЕЛЁК {html_escape(str(row['name']))}</b>\n\n"
-             f"<code>{html_escape(str(row['address']))}</code>\n\n"
-             "⚠️ Проверяйте адрес перед отправкой средств.")
+        row = con.execute(
+            'SELECT id,name,address,group_id FROM wallets WHERE id=?',
+            (wallet_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, 'Wallet not found')
+    if row['group_id'] is None:
+        raise HTTPException(409, 'Bind this wallet to a Telegram group first')
+    message = (
+        f"👛 <b>КОШЕЛЁК {html_escape(str(row['name']))}</b>\n\n"
+        f"<code>{html_escape(str(row['address']))}</code>\n\n"
+        "⚠️ Проверяйте адрес перед отправкой средств."
+    )
     try:
-        message_id=telegram_send_message(int(row['group_id']),message)
+        message_id = telegram_send_message(int(row['group_id']), message)
     except Exception as exc:
-        raise HTTPException(502,f'Could not publish wallet message: {str(exc)[:200]}') from exc
+        raise HTTPException(502, f'Could not publish wallet message: {str(exc)[:200]}') from exc
     try:
-        telegram_pin_message(int(row['group_id']),message_id)
-        return {'sent':True,'pinned':True,'message_id':message_id}
+        telegram_pin_message(int(row['group_id']), message_id)
+        return {'sent': True, 'pinned': True, 'message_id': message_id}
     except Exception as exc:
-        return {'sent':True,'pinned':False,'message_id':message_id,'warning':str(exc)[:200]}
+        return {'sent': True, 'pinned': False, 'message_id': message_id, 'warning': str(exc)[:200]}
 
 @app.post('/api/v1/wallets', status_code=201)
 def create_wallet(payload: dict = Body(...), _: dict = Depends(admin)):
@@ -878,8 +994,13 @@ def notify_admins(message: str) -> list[tuple[int,int]]:
 
 @app.post('/api/v1/requests/payouts', status_code=201)
 def create_payout(payload: dict = Body(...), user: dict = Depends(current_user)):
-    gid=payload.get('group_id'); address=str(payload.get('wallet_address','')).strip(); purpose=str(payload.get('purpose','')).strip()
-    if not isinstance(gid,int) or gid>=0: raise HTTPException(422,'Valid group_id required')
+    gid_raw=payload.get('group_id'); address=str(payload.get('wallet_address','')).strip(); purpose=str(payload.get('purpose','')).strip()
+    try:
+        if isinstance(gid_raw,bool): raise ValueError('boolean is not a group ID')
+        gid=int(gid_raw)
+    except (TypeError,ValueError):
+        raise HTTPException(422,'Valid group_id required')
+    if gid>=0: raise HTTPException(422,'Valid group_id required')
     if not user.get('is_admin') and not telegram_group_member(gid, int(user['id'])): raise HTTPException(403,'You are not a member of this Telegram group')
     if not valid_tron_address(address): raise HTTPException(422,'Invalid TRON address or Base58Check checksum')
     if not purpose or len(purpose)>500: raise HTTPException(422,'Purpose required (max 500 chars)')
@@ -918,6 +1039,37 @@ def create_payout(payload: dict = Body(...), user: dict = Depends(current_user))
         result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
     return result
 
+def record_payout_as_expense(con, payout, user, now: int):
+    """Mirror a confirmed payout into the expense ledger exactly once."""
+    require_columns(con,'expenses',{'wallet_id','amount','currency','category','note','created_at','created_by','created_by_name','group_id'})
+    marker=f"Выплата по заявке #{int(payout['id'])}"
+    note=(marker+" · "+str(payout['purpose'] or 'без назначения')).strip()[:1000]
+    existing=con.execute('SELECT id FROM expenses WHERE note LIKE ? LIMIT 1',(marker+'%',)).fetchone()
+    if existing:
+        return int(existing['id'])
+    created_by=int(payout['admin_id'] or user['id'])
+    cur=con.execute(
+        'INSERT INTO expenses(wallet_id,amount,currency,category,note,created_at,created_by,created_by_name,group_id) VALUES(NULL,?,?,?,?,?,?,?,?)',
+        (str(payout['amount']),'USDT','выплата группы',note,now,created_by,'Администратор',int(payout['source_chat_id']))
+    )
+    return int(cur.lastrowid)
+
+
+@app.post('/api/v1/admin/payout-expenses/backfill')
+def backfill_paid_payout_expenses(user: dict = Depends(admin)):
+    created=0
+    with write_connect() as con:
+        require_columns(con,'payout_requests',{'id','status','amount','purpose','source_chat_id','admin_id','paid_at'})
+        paid=con.execute("SELECT * FROM payout_requests WHERE status='paid' ORDER BY id").fetchall()
+        for payout in paid:
+            marker=f"Выплата по заявке #{int(payout['id'])}"
+            exists=con.execute('SELECT 1 FROM expenses WHERE note LIKE ? LIMIT 1',(marker+'%',)).fetchone()
+            if not exists:
+                record_payout_as_expense(con,payout,user,int(payout['paid_at'] or time.time()))
+                created+=1
+    return {'created':created}
+
+
 @app.post('/api/v1/requests/payouts/{request_id}/status')
 def set_payout_status(request_id: int, payload: dict = Body(...), user: dict = Depends(admin)):
     import re
@@ -943,7 +1095,7 @@ def set_payout_status(request_id: int, payload: dict = Body(...), user: dict = D
         require_columns(con,'payout_requests',{'id','status','admin_id','confirmation_admin_id','confirmation_started_at','paid_at','tx_hash'})
         row=con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone()
         if not row: raise HTTPException(404,'Request not found')
-        old=row['status']; allowed={'pending':{'awaiting_confirmation','cancelled'},'delivery_failed':{'awaiting_confirmation','cancelled'},'awaiting_confirmation':{'paid','cancelled'}}
+        old=row['status']; allowed={'pending':{'awaiting_confirmation','cancelled'},'delivery_failed':{'awaiting_confirmation','cancelled'},'awating_confirmation':{'awaiting_confirmation','cancelled'},'awaiting_confirmation':{'paid','cancelled'}}
         if status not in allowed.get(old,set()): raise HTTPException(409,f'Invalid transition {old} -> {status}')
         if status=='awaiting_confirmation':
             con.execute('UPDATE payout_requests SET status=?,confirmation_admin_id=?,confirmation_started_at=?,admin_id=? WHERE id=?',(status,int(user['id']),now,int(user['id']),request_id))
@@ -953,6 +1105,7 @@ def set_payout_status(request_id: int, payload: dict = Body(...), user: dict = D
             duplicate=con.execute("SELECT 1 FROM payout_requests WHERE lower(COALESCE(tx_hash,''))=? AND id<>? AND status='paid' LIMIT 1",(tx,request_id)).fetchone()
             if duplicate: raise HTTPException(409,'This TXID is already assigned to another paid request')
             con.execute('UPDATE payout_requests SET status=?,paid_at=?,tx_hash=?,admin_id=? WHERE id=?',(status,now,tx,int(user['id']),request_id))
+            record_payout_as_expense(con,row,user,now)
         else:
             con.execute('UPDATE payout_requests SET status=?,confirmation_admin_id=NULL,admin_id=? WHERE id=?',(status,int(user['id']),request_id))
         result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
@@ -1051,7 +1204,7 @@ def create_expense_request(
         cur=con.execute("INSERT INTO expense_requests(group_id,requester_id,requester_name,amount,note,status,created_at) VALUES(?,?,?,?,?,'pending',?)",(gid,int(user['id']),str(user.get('first_name') or 'Telegram user'),amount,note,int(time.time())))
         request_id=cur.lastrowid
         result=dict(con.execute('SELECT * FROM expense_requests WHERE id=?',(request_id,)).fetchone())
-    if image_bytes:
+    if image_bytes and not DATABASE_URL:
         try:
             RECEIPTS_DIR.mkdir(parents=True,exist_ok=True)
             suffix={'image/jpeg':'.jpg','image/png':'.png','image/webp':'.webp'}[content_type]
@@ -1151,6 +1304,180 @@ def my_requests(limit: int = Query(50,ge=1,le=200), user: dict = Depends(current
                     allowed={'id','source_chat_id','source_chat_title','requester_name','wallet_address','amount','purpose','status','created_at','paid_at','tx_hash','has_screenshot'}
                     out[key]=[{k:v for k,v in item.items() if k in allowed} for item in out[key]]
         return out
+
+@app.post("/internal/setup-telegram-webhook")
+async def setup_telegram_webhook(
+    request: Request,
+    setup_secret_header: str | None = Header(default=None, alias="X-Telegram-Webhook-Setup-Secret"),
+):
+    # One-time setup endpoint. Keep its setup credential separate from the
+    # Telegram delivery secret, and never return either secret to the caller.
+    setup_secret = os.getenv("TELEGRAM_WEBHOOK_SETUP_SECRET", "").strip()
+    supplied = setup_secret_header or ""
+    if not setup_secret or not hmac.compare_digest(setup_secret, supplied):
+        raise HTTPException(403, "Invalid webhook setup credential")
+    if not BOT_TOKEN:
+        raise HTTPException(503, "BOT_TOKEN is not configured")
+    if not os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip():
+        raise HTTPException(503, "TELEGRAM_WEBHOOK_SECRET is not configured")
+    webapp_url = os.getenv("WEBAPP_URL", "").strip()
+    parsed = urllib.parse.urlsplit(webapp_url)
+    if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise HTTPException(503, "WEBAPP_URL must be a clean HTTPS base URL")
+    webhook_url = webapp_url.rstrip("/") + "/telegram/webhook"
+    payload = {
+        "url": webhook_url,
+        "secret_token": os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip(),
+        "allowed_updates": ["message", "callback_query", "my_chat_member"],
+        "drop_pending_updates": False,
+    }
+    telegram_request = urllib.request.Request(
+        "https://api.telegram.org/bot" + BOT_TOKEN + "/setWebhook",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(telegram_request, timeout=15) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(502, "Telegram setWebhook request failed") from exc
+    if not result.get("ok"):
+        raise HTTPException(502, "Telegram rejected the webhook configuration")
+    info_request = urllib.request.Request("https://api.telegram.org/bot" + BOT_TOKEN + "/getWebhookInfo")
+    try:
+        with urllib.request.urlopen(info_request, timeout=15) as response:
+            info = json.loads(response.read().decode("utf-8"))
+    except Exception:
+        info = {"ok": False}
+    details = info.get("result") or {}
+    return {
+        "ok": True,
+        "webhook_set": True,
+        "webhook_url": details.get("url") == webhook_url,
+        "pending_update_count": details.get("pending_update_count"),
+        "last_error_date": details.get("last_error_date"),
+        "last_error_message": details.get("last_error_message"),
+        "message": "Webhook configured; pending Telegram updates were preserved.",
+    }
+
+
+_serverless_dispatcher = None
+
+async def _get_serverless_dispatcher():
+    global _serverless_dispatcher
+    if _serverless_dispatcher is None:
+        if not DATABASE_URL:
+            raise HTTPException(503, "DATABASE_URL is required for Telegram webhook mode")
+        # The bot dispatcher intentionally exposes only /start; all operations live in the Mini App.
+        from aiogram import Bot as TelegramBot
+        from aiogram.types import BotCommand, BotCommandScopeAllGroupChats
+        from bot.botTTT_ux_update import PostgresFSMStorage, build_dispatcher
+        # Keep /start in private chats; expose /registergroup in group chats only.
+        command_bot = TelegramBot(BOT_TOKEN)
+        try:
+            await command_bot.set_my_commands([BotCommand(command="start", description="Открыть Mini App")])
+            await command_bot.set_my_commands(
+                [BotCommand(command="registergroup", description="Зарегистрировать группу")],
+                scope=BotCommandScopeAllGroupChats(),
+            )
+        except Exception:
+            pass
+        finally:
+            await command_bot.session.close()
+        _serverless_dispatcher = build_dispatcher(storage=PostgresFSMStorage())
+    return _serverless_dispatcher
+
+
+@app.post("/telegram/webhook")
+async def telegram_webhook(request: Request):
+    secret = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not secret or not hmac.compare_digest(secret, supplied):
+        raise HTTPException(403, "Invalid Telegram webhook secret")
+    if not BOT_TOKEN:
+        raise HTTPException(503, "BOT_TOKEN is not configured")
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(400, "Invalid Telegram update JSON") from exc
+    update_id = payload.get("update_id")
+    if not isinstance(update_id, int) or update_id <= 0:
+        raise HTTPException(400, "Telegram update_id is missing or invalid")
+    dispatcher = await _get_serverless_dispatcher()
+    now = int(time.time())
+    # Telegram may retry webhook deliveries. Claim each update exactly once,
+    # allowing a retry only after a previous attempt failed or became stale.
+    with write_connect() as con:
+        claimed = con.execute(
+            """INSERT INTO telegram_update_receipts(update_id,received_at,status)
+               VALUES(?,?,'processing')
+               ON CONFLICT(update_id) DO UPDATE SET
+                 received_at=excluded.received_at,status='processing',processed_at=NULL
+               WHERE telegram_update_receipts.status='failed'
+                  OR (telegram_update_receipts.status='processing' AND telegram_update_receipts.received_at < ?)
+               RETURNING update_id""",
+            (update_id, now, now - 300),
+        ).fetchone()
+        if update_id % 500 == 0:
+            con.execute("DELETE FROM telegram_update_receipts WHERE received_at < ?", (now - 30 * 86400,))
+    if claimed is None:
+        return {"ok": True, "duplicate": True}
+
+    from aiogram import Bot
+    from aiogram.client.default import DefaultBotProperties
+    from aiogram.enums import ParseMode
+    from aiogram.types import Update
+    bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    try:
+        update = Update.model_validate(payload, context={"bot": bot})
+        await dispatcher.feed_update(bot, update)
+        with write_connect() as con:
+            con.execute(
+                "UPDATE telegram_update_receipts SET status='processed',processed_at=? WHERE update_id=?",
+                (int(time.time()), update_id),
+            )
+    except Exception:
+        with write_connect() as con:
+            con.execute(
+                "UPDATE telegram_update_receipts SET status='failed' WHERE update_id=?",
+                (update_id,),
+            )
+        raise
+    finally:
+        await bot.session.close()
+    return {"ok": True}
+
+
+@app.post("/internal/tron-monitor")
+async def scheduled_tron_monitor(request: Request):
+    secret = os.getenv("TRON_MONITOR_SECRET", "").strip()
+    supplied = request.headers.get("X-Tron-Monitor-Secret", "")
+    if not secret or not hmac.compare_digest(secret, supplied):
+        raise HTTPException(403, "Invalid monitor secret")
+    if not DATABASE_URL or not BOT_TOKEN:
+        raise HTTPException(503, "DATABASE_URL and BOT_TOKEN are required")
+    from app.db_compat import connect_postgres
+    from aiogram import Bot
+    from aiogram.client.default import DefaultBotProperties
+    from aiogram.enums import ParseMode
+    from bot.botTTT_ux_update import monitor_once
+
+    lock_connection = connect_postgres(DATABASE_URL)
+    locked = False
+    bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    try:
+        locked = bool(lock_connection.execute(
+            "SELECT pg_try_advisory_xact_lock(771923640521)"
+        ).fetchone()[0])
+        if not locked:
+            return {"status": "skipped", "reason": "another monitor cycle is running"}
+        result = await monitor_once(bot)
+        return {"status": "ok", **result}
+    finally:
+        await bot.session.close()
+        lock_connection.close()
+
 
 # Serve the Telegram Mini App from the same origin as the API.
 from fastapi.staticfiles import StaticFiles

@@ -16,6 +16,9 @@ REQUIRED_COLUMNS = {
     "payout_requests": {"id", "source_chat_id", "source_chat_title", "requester_id", "requester_name", "requester_username", "wallet_address", "amount", "purpose", "status", "created_at", "paid_at", "screenshot_file_id", "tx_hash", "admin_message_id", "admin_id", "confirmation_admin_id", "confirmation_started_at"},
     "payout_admin_sessions": {"admin_id", "request_id", "started_at"},
     "bot_groups": {"chat_id", "title", "chat_type", "bot_status", "added_by", "updated_at"},
+    "wallet_monitor_state": {"wallet_id", "last_txid"},
+    "bot_fsm_state": {"storage_key", "state", "data", "updated_at"},
+    "telegram_update_receipts": {"update_id", "received_at", "processed_at", "status"},
 }
 
 

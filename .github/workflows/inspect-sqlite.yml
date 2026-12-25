@@ -1,0 +1,58 @@
+name: Inspect SQLite before Supabase migration
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout migration branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/serverless-no-vps
+
+      - name: Inspect database without modifying it
+        shell: bash
+        run: |
+          python - <<'PY'
+          import sqlite3
+          from pathlib import Path
+
+          db = Path("bot/majestic_usdt.sqlite3")
+          if not db.is_file():
+              raise SystemExit(f"Database not found: {db}")
+
+          con = sqlite3.connect(f"file:{db.resolve()}?mode=ro", uri=True)
+          try:
+              print("DATABASE_FILE:", db)
+              print("DATABASE_SIZE_BYTES:", db.stat().st_size)
+              print("INTEGRITY_CHECK:", con.execute("PRAGMA integrity_check").fetchone()[0])
+              tables = [r[0] for r in con.execute(
+                  "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+              )]
+              print("TABLES:", ", ".join(tables))
+              for table in tables:
+                  quoted = '"' + table.replace('"', '""') + '"'
+                  count = con.execute(f"SELECT COUNT(*) FROM {quoted}").fetchone()[0]
+                  cols = [r[1] for r in con.execute(f"PRAGMA table_info({quoted})")]
+                  print(f"TABLE {table}: rows={count}; columns={','.join(cols)}")
+              for table in ("expense_requests", "payout_requests"):
+                  if table in tables:
+                      cols = {r[1] for r in con.execute(f'PRAGMA table_info("{table}")')}
+                      if "screenshot_file_id" in cols:
+                          n = con.execute(
+                              f'SELECT COUNT(*) FROM "{table}" WHERE screenshot_file_id LIKE ?',
+                              ("local:%",)
+                          ).fetchone()[0]
+                          print(f"LOCAL_FILE_REFERENCES {table}: {n}")
+              objects = con.execute(
+                  "SELECT type, name FROM sqlite_master WHERE type IN ('view','trigger') AND name NOT LIKE 'sqlite_%'"
+              ).fetchall()
+              print("VIEWS_AND_TRIGGERS:", objects)
+          finally:
+              con.close()
+          PY
