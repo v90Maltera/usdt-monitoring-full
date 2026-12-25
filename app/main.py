@@ -333,10 +333,11 @@ def telegram_group_member(chat_id: int, user_id: int) -> bool:
 @app.get('/api/v1/groups')
 def get_groups(_: dict = Depends(admin)):
     with connect() as con:
+        # The visible group directory contains active registrations and wallet-linked groups.
+        # Historical expenses and payout requests retain their group IDs independently.
         ids=set()
-        for table,col in [('wallets','group_id'),('expenses','group_id'),('expense_requests','group_id'),('payout_requests','source_chat_id')]:
-            if table_exists(con,table) and col in {x['name'] for x in con.execute(f'PRAGMA table_info("{table}")')}:
-                ids.update(int(r[0]) for r in con.execute(f'SELECT DISTINCT "{col}" FROM "{table}" WHERE "{col}" IS NOT NULL'))
+        if table_exists(con,'wallets') and 'group_id' in {x['name'] for x in con.execute('PRAGMA table_info("wallets")')}:
+            ids.update(int(r[0]) for r in con.execute('SELECT DISTINCT group_id FROM wallets WHERE group_id IS NOT NULL'))
         registry={}
         if table_exists(con,'bot_groups'):
             for r in con.execute("SELECT chat_id,title,chat_type,bot_status,updated_at FROM bot_groups WHERE bot_status NOT IN ('left','kicked')"):
@@ -356,6 +357,25 @@ def get_groups(_: dict = Depends(admin)):
                 expense_total=sum((Decimal(str(row['amount'] or '0')) for row in expense_rows),Decimal('0'))
             result.append({'id':gid,'title':title or str(gid),'wallets':ws,'wallet_count':len(ws),'wallet_balance_total':format(wallet_balance_total,'f'),'expense_total':format(expense_total,'f'),'chat_type':meta.get('chat_type'),'bot_status':meta.get('bot_status'),'can_bind':meta.get('bot_status') not in (None,'left','kicked'),'updated_at':meta.get('updated_at')})
         return result
+
+
+@app.delete('/api/v1/groups/{group_id}')
+def delete_group(group_id: int, _: dict = Depends(admin)):
+    """Remove a group from the directory and unlink its wallets without deleting financial history."""
+    with write_connect() as con:
+        if not table_exists(con,'bot_groups'):
+            raise HTTPException(404,'Group not found')
+        row=con.execute('SELECT chat_id FROM bot_groups WHERE chat_id=?',(group_id,)).fetchone()
+        wallet_count=0
+        if table_exists(con,'wallets') and 'group_id' in {x['name'] for x in con.execute('PRAGMA table_info("wallets")')}:
+            wallet_count=con.execute('SELECT COUNT(*) FROM wallets WHERE group_id=?',(group_id,)).fetchone()[0]
+            con.execute('UPDATE wallets SET group_id=NULL WHERE group_id=?',(group_id,))
+        if row:
+            con.execute('DELETE FROM bot_groups WHERE chat_id=?',(group_id,))
+        elif not wallet_count:
+            raise HTTPException(404,'Group not found')
+    return {'deleted':group_id,'unlinked_wallets':wallet_count,'history_preserved':True}
+
 
 @app.get('/api/v1/member/groups')
 def member_groups(user: dict = Depends(current_user)):
