@@ -649,7 +649,7 @@ def mini_app_keyboard():
     if not WEBAPP_URL.startswith('https://'):
         return None
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="🚀 Открыть USDT MONITORING", web_app=WebAppInfo(url=WEBAPP_URL))
+        InlineKeyboardButton(text="Открыть приложение", web_app=WebAppInfo(url=WEBAPP_URL))
     ]])
 
 async def cmd_open_app(message: Message):
