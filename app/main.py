@@ -1095,7 +1095,7 @@ def set_payout_status(request_id: int, payload: dict = Body(...), user: dict = D
         require_columns(con,'payout_requests',{'id','status','admin_id','confirmation_admin_id','confirmation_started_at','paid_at','tx_hash'})
         row=con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone()
         if not row: raise HTTPException(404,'Request not found')
-        old=row['status']; allowed={'pending':{'awaiting_confirmation','cancelled'},'delivery_failed':{'awaiting_confirmation','cancelled'},'awaiting_confirmation':{'paid','cancelled'}}
+        old=row['status']; allowed={'pending':{'awaiting_confirmation','cancelled'},'delivery_failed':{'awaiting_confirmation','cancelled'},'awating_confirmation':{'awaiting_confirmation','cancelled'},'awaiting_confirmation':{'paid','cancelled'}}
         if status not in allowed.get(old,set()): raise HTTPException(409,f'Invalid transition {old} -> {status}')
         if status=='awaiting_confirmation':
             con.execute('UPDATE payout_requests SET status=?,confirmation_admin_id=?,confirmation_started_at=?,admin_id=? WHERE id=?',(status,int(user['id']),now,int(user['id']),request_id))
