@@ -623,7 +623,7 @@ def get_payout_proof(request_id: int, user: dict = Depends(current_user)):
             media={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp'}.get(suffix,'application/octet-stream')
             return Response(image_bytes,media_type=media,headers={'Cache-Control':'private, no-store','Content-Disposition':f'inline; filename=payout-proof{suffix}'})
         except HTTPException: raise
-        except Exception as exc: raise HTTPException(502,'Could not retrieve payout proof from Telegram') from exc
+        except Exception as exc: raise HTTPException(404,'Скриншот недоступен в Telegram. Данные выплаты сохранены.') from exc
     raise HTTPException(404,'No payout proof is stored for this request')
 
 @app.post('/api/v1/requests/payouts/{request_id}/proof', status_code=200)
