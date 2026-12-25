@@ -1,10 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": "fastapi",
   "functions": {
-    "app/main.py": {
+    "api/index.py": {
       "maxDuration": 300,
-      "includeFiles": "{bot/**,web/**}"
+      "includeFiles": "{app/**,bot/**,web/**}"
     }
   }
 }
