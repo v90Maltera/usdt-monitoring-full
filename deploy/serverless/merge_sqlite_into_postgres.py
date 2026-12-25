@@ -181,6 +181,11 @@ def main():
                     wallet_map[int(rec["id"])] = int(target_id)
 
                 stats = {"wallets": {"source": len(wallet_map), "mapped": len(wallet_map)}}
+                # Historical records may reference wallets that were deleted from
+                # the source DB. Preserve the financial/request row, but clear
+                # only the dangling optional wallet link rather than inventing a
+                # mapping to an unrelated wallet.
+                orphan_wallet_references = []
 
                 # Tables with stable record IDs are updated by ID and never deleted.
                 for table in ("expenses", "expense_requests", "payout_requests"):
@@ -191,8 +196,13 @@ def main():
                         if "wallet_id" in values and values["wallet_id"] is not None:
                             old = int(values["wallet_id"])
                             if old not in wallet_map:
-                                raise RuntimeError(f"{table} references unknown source wallet id {old}")
-                            values["wallet_id"] = wallet_map[old]
+                                orphan_wallet_references.append({
+                                    "table": table, "row_id": values.get("id"),
+                                    "source_wallet_id": old,
+                                })
+                                values["wallet_id"] = None
+                            else:
+                                values["wallet_id"] = wallet_map[old]
                         upsert(dst, table, values, ("id",))
                         inserted_or_updated += 1
                     stats[table] = {"source_rows_merged": inserted_or_updated}
@@ -207,8 +217,13 @@ def main():
                     if values["wallet_id"] is not None:
                         old = int(values["wallet_id"])
                         if old not in wallet_map:
-                            raise RuntimeError(f"transactions references unknown source wallet id {old}")
-                        values["wallet_id"] = wallet_map[old]
+                            orphan_wallet_references.append({
+                                "table": "transactions", "row_id": values.get("id"),
+                                "source_wallet_id": old,
+                            })
+                            values["wallet_id"] = None
+                        else:
+                            values["wallet_id"] = wallet_map[old]
                     existing = dst.execute("SELECT id FROM transactions WHERE event_key=%s", (values["event_key"],)).fetchone()
                     if existing:
                         values["id"] = existing[0]
@@ -268,6 +283,8 @@ def main():
                     for t in TABLES
                 }
                 report["merge_stats"] = stats
+                report["orphan_wallet_references"] = orphan_wallet_references
+                report["orphan_wallet_reference_count"] = len(orphan_wallet_references)
                 report["target_rows_before"] = sum(before.values())
                 report["target_rows_after"] = sum(after.values())
                 report["deleted_rows"] = 0
