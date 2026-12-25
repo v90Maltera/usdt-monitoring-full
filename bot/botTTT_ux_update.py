@@ -2863,46 +2863,15 @@ async def cmd_register_group(message: Message, bot: Bot):
 
 
 def build_dispatcher(storage=None):
+    """The Mini App is the only user/admin interface; the bot only opens it via /start.
+
+    Group membership updates remain enabled so groups can be registered automatically.
+    Notifications about payout requests, payments and cancellations are sent by the API.
+    """
     dp = Dispatcher(storage=storage or MemoryStorage())
     dp.message.register(cmd_start, CommandStart())
-    dp.message.register(cmd_open_app, Command("app"))
     dp.my_chat_member.register(bot_group_membership_changed)
-    dp.message.register(cmd_register_group, Command("registergroup"))
-    dp.message.register(admin_flow_handler, StateFilter(AdminFlow.add_wallet_name, AdminFlow.add_wallet_address, AdminFlow.delete_wallet_identifier, AdminFlow.expense_wallet, AdminFlow.expense_amount, AdminFlow.expense_note), F.text)
-    dp.message.register(client_expense_input, StateFilter(ClientExpenseFlow.amount_note), F.text)
-    dp.message.register(client_expense_photo, StateFilter(ClientExpenseFlow.photo), F.photo | F.text)
-    dp.message.register(admin_menu_handler, F.text.in_({"👛 Кошельки", "💰 Балансы", "🧾 Переводы", "📊 Расходы", "➕ Добавить кошелёк", "🗑 Удалить кошелёк", "✍️ Добавить расход", "🗑 Удалить расход", "📊 Расходы групп", "🔄 Обновить балансы"}))
-    dp.message.register(cmd_expense, Command("expense"))
-    dp.message.register(cmd_expenses, Command("expenses"))
-    dp.message.register(cmd_help, Command("help"))
-    dp.message.register(cmd_delete_expense, Command("deleteexpense"))
-    dp.message.register(cmd_addwallet, Command("addwallet"))
-    dp.message.register(cmd_wallets, Command("wallets"))
-    dp.message.register(cmd_delwallet, Command("delwallet"))
-    dp.message.register(cmd_balance, Command("balance"))
-    dp.message.register(cmd_transactions, Command("transactions"))
-    dp.message.register(cmd_setgroup, Command("setgroup"))
-    dp.message.register(cmd_pinwallet, Command("pinwallet"))
-    dp.message.register(cmd_menu, Command("menu"))
-    dp.message.register(client_payout_cancel, Command("cancel"), StateFilter(ClientPayoutFlow.wallet_address, ClientPayoutFlow.amount))
-    # Заявка на выплату в два шага: 1) адрес кошелька, 2) сумма и назначение.
-    dp.message.register(client_payout_address, StateFilter(ClientPayoutFlow.wallet_address), F.text)
-    dp.message.register(client_payout_amount, StateFilter(ClientPayoutFlow.amount), F.text)
-    dp.message.register(cmd_request, Command("request"))
-    dp.callback_query.register(admin_flow_callback, F.data.startswith("adminflow:"))
-    dp.callback_query.register(admin_ui_callback, F.data.startswith("adminui:"))
-    dp.callback_query.register(admin_wallet_delete_callback, F.data.startswith("adminwalletdel:"))
-    dp.callback_query.register(client_menu_callback, F.data.startswith("clientmenu:"))
-    dp.callback_query.register(payout_callback, F.data.startswith("payout:"))
-    dp.callback_query.register(expenses_callback, F.data.startswith("exp:"))
-    dp.callback_query.register(expenses_csv_callback, F.data.startswith("expcsv:"))
-    dp.callback_query.register(expense_delete_callback, F.data.startswith("expdel:"))
-    dp.callback_query.register(admin_group_expenses_callback, F.data.startswith("admingroupexp:"))
-    dp.callback_query.register(expense_request_callback, F.data.startswith("expreq:"))
-    dp.message.register(payout_photo_handler, F.photo)
-    dp.message.register(payout_hash_handler, F.text, F.chat.type == "private")
     return dp
-
 
 async def main():
     if not BOT_TOKEN:
