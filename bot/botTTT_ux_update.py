@@ -649,7 +649,7 @@ def mini_app_keyboard():
     if not WEBAPP_URL.startswith('https://'):
         return None
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="Открыть приложение", web_app=WebAppInfo(url=WEBAPP_URL))
+        InlineKeyboardButton(text="Открыть приложение", web_app=WebAppInfo(url=WEBAPP_URL), style="success")
     ]])
 
 async def cmd_open_app(message: Message):
@@ -663,28 +663,22 @@ async def cmd_open_app(message: Message):
     await message.answer("Открой веб-панель USDT MONITORING:", reply_markup=keyboard)
 
 async def cmd_start(message: Message, bot: Bot):
-    # Единое приветствие с запуском Mini App для всех пользователей.
+    # Временное скрытие админского интерфейса: функции и обработчики сохранены.
     is_private = message.chat.type == "private"
-    is_admin_user = await is_authorized_admin(message, bot) if is_private else False
     app_keyboard = mini_app_keyboard() if is_private else None
     welcome_text = (
         "Добро пожаловать.\n"
         "Для продолжения работы откройте приложение"
     )
-    if app_keyboard:
-        # Админская reply-клавиатура остаётся доступной, а Mini App открывается
-        # отдельной inline-кнопкой в приветственном сообщении.
-        await message.answer(welcome_text, reply_markup=app_keyboard)
-    elif is_private:
-        await message.answer(
-            welcome_text + "\n\nПриложение временно недоступно. Попробуйте позже.",
-            reply_markup=admin_reply_keyboard() if is_admin_user else ReplyKeyboardRemove()
-        )
+    if is_private:
+        # Снимаем ранее показанную постоянную reply-клавиатуру у всех пользователей.
+        await message.answer(welcome_text, reply_markup=ReplyKeyboardRemove())
+        if app_keyboard:
+            await message.answer(" ", reply_markup=app_keyboard)
+        else:
+            await message.answer("Приложение временно недоступно. Попробуйте позже.")
     else:
         await message.answer(welcome_text + "\n\nОткройте личный чат с ботом, чтобы запустить приложение.")
-    if is_admin_user and is_private:
-        await message.answer("Админ-меню находится внизу клавиатуры.", reply_markup=admin_reply_keyboard())
-        await render_admin_home(message)
 
 async def admin_menu_handler(message: Message, bot: Bot, state: FSMContext):
     if message.chat.type != "private":
