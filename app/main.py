@@ -197,8 +197,7 @@ def verify_tron_payout(txid: str, recipient: str, amount: str) -> None:
         if transferred==expected: return
     raise HTTPException(422,'TXID is not a confirmed USDT TRC20 transfer to the requested address for the exact amount')
 
-def positive_amount(value: Any) -> str:
-    try:
+def positive_amount(value: Any) -> str:    try:
         n = Decimal(str(value).replace(',', '.'))
         if not n.is_finite() or n <= 0 or max(0, -n.normalize().as_tuple().exponent) > 6: raise ValueError
         formatted=format(n, 'f')
@@ -397,8 +396,7 @@ def member_group_data(
             expenses=[dict(r) for r in con.execute('SELECT e.*,w.name AS wallet_name FROM expenses e LEFT JOIN wallets w ON w.id=e.wallet_id WHERE '+ex_where+' ORDER BY e.created_at DESC,e.id DESC LIMIT ? OFFSET ?',tuple(ex_params+[expenses_limit,expenses_offset]))]
         return {'wallets':wallets,'wallet_balance_total':format(wallet_balance_total,'f'),'transactions':transactions,'expenses':expenses,'transaction_total':transaction_total,'expense_total':expense_total,'transactions_limit':transactions_limit,'transactions_offset':transactions_offset,'expenses_limit':expenses_limit,'expenses_offset':expenses_offset}
 @app.get('/api/v1/member/group-expense-requests')
-def member_group_expense_requests(
-    group_id:int, limit:int=Query(8,ge=1,le=50), offset:int=Query(0,ge=0), user:dict=Depends(current_user)
+def member_group_expense_requests(    group_id:int, limit:int=Query(8,ge=1,le=50), offset:int=Query(0,ge=0), user:dict=Depends(current_user)
 ):
     if not telegram_group_member(group_id,int(user['id'])): raise HTTPException(403,'You are not a member of this Telegram group')
     with connect() as con:
@@ -597,8 +595,7 @@ def count_expense_requests(status:str|None=None,_:dict=Depends(admin)):
 @app.get('/api/v1/requests/payouts/{request_id}/proof')
 def get_payout_proof(request_id: int, user: dict = Depends(current_user)):    with connect() as con:
         require_columns(con,'payout_requests',{'id','requester_id','source_chat_id','screenshot_file_id'})
-        row=con.execute('SELECT id,requester_id,source_chat_id,screenshot_file_id FROM payout_requests WHERE id=?',(request_id,)).fetchone()
-        if not row: raise HTTPException(404,'Payout request not found')
+        row=con.execute('SELECT id,requester_id,source_chat_id,screenshot_file_id FROM payout_requests WHERE id=?',(request_id,)).fetchone()        if not row: raise HTTPException(404,'Payout request not found')
         if not user.get('is_admin'):
             if int(row['requester_id'] or 0) != int(user['id']): raise HTTPException(403,'You can only view proof for your own payout')
             if not telegram_group_member(int(row['source_chat_id']),int(user['id'])): raise HTTPException(403,'You are not a member of this Telegram group')
@@ -797,8 +794,7 @@ def pin_wallet_in_group(wallet_id: int, _: dict = Depends(admin)):
              "⚠️ Проверяйте адрес перед отправкой средств.")    try:
         message_id=telegram_send_message(int(row['group_id']),message)
     except Exception as exc:
-        raise HTTPException(502,f'Could not publish wallet message: {str(exc)[:200]}') from exc
-    try:
+        raise HTTPException(502,f'Could not publish wallet message: {str(exc)[:200]}') from exc    try:
         telegram_pin_message(int(row['group_id']),message_id)
         return {'sent':True,'pinned':True,'message_id':message_id}
     except Exception as exc:
@@ -997,8 +993,7 @@ def set_payout_status(request_id: int, payload: dict = Body(...), user: dict = D
             con.execute('UPDATE payout_requests SET status=?,confirmation_admin_id=NULL,admin_id=? WHERE id=?',(status,int(user['id']),request_id))
         result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
     if status in {'paid','cancelled'}:
-        if status=='paid':
-            group_message=(f"✅ <b>ВЫПЛАТА ВЫПОЛНЕНА · #{request_id}</b>\n\n"
+        if status=='paid':            group_message=(f"✅ <b>ВЫПЛАТА ВЫПОЛНЕНА · #{request_id}</b>\n\n"
                            f"💰 Сумма: <b>{html_escape(str(result['amount']))} USDT</b>\n"
                            f"👛 Получатель: <code>{html_escape(str(result['wallet_address']))}</code>\n"
                            f"📝 Назначение: {html_escape(str(result['purpose'] or '—'))}\n"
@@ -1193,12 +1188,14 @@ def my_requests(limit: int = Query(50,ge=1,le=200), user: dict = Depends(current
         return out
 
 @app.post("/internal/setup-telegram-webhook")
-async def setup_telegram_webhook(request: Request):
+async def setup_telegram_webhook(
+    request: Request,
+    setup_secret_header: str | None = Header(default=None, alias="X-Telegram-Webhook-Setup-Secret"),
+):
     # One-time setup endpoint. Keep its setup credential separate from the
     # Telegram delivery secret, and never return either secret to the caller.
     setup_secret = os.getenv("TELEGRAM_WEBHOOK_SETUP_SECRET", "").strip()
-    supplied = request.headers.get("X-Telegram-Webhook-Setup-Secret", "")
-    if not setup_secret or not hmac.compare_digest(setup_secret, supplied):
+    supplied = setup_secret_header or ""    if not setup_secret or not hmac.compare_digest(setup_secret, supplied):
         raise HTTPException(403, "Invalid webhook setup credential")
     if not BOT_TOKEN:
         raise HTTPException(503, "BOT_TOKEN is not configured")
