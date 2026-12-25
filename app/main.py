@@ -197,7 +197,6 @@ def verify_tron_payout(txid: str, recipient: str, amount: str) -> None:
         if transferred==expected: return
     raise HTTPException(422,'TXID is not a confirmed USDT TRC20 transfer to the requested address for the exact amount')
 
-
 def positive_amount(value: Any) -> str:
     try:
         n = Decimal(str(value).replace(',', '.'))
@@ -397,7 +396,6 @@ def member_group_data(
             expense_total=int(con.execute('SELECT COUNT(*) FROM expenses e WHERE '+ex_where,tuple(ex_params)).fetchone()[0])
             expenses=[dict(r) for r in con.execute('SELECT e.*,w.name AS wallet_name FROM expenses e LEFT JOIN wallets w ON w.id=e.wallet_id WHERE '+ex_where+' ORDER BY e.created_at DESC,e.id DESC LIMIT ? OFFSET ?',tuple(ex_params+[expenses_limit,expenses_offset]))]
         return {'wallets':wallets,'wallet_balance_total':format(wallet_balance_total,'f'),'transactions':transactions,'expenses':expenses,'transaction_total':transaction_total,'expense_total':expense_total,'transactions_limit':transactions_limit,'transactions_offset':transactions_offset,'expenses_limit':expenses_limit,'expenses_offset':expenses_offset}
-
 @app.get('/api/v1/member/group-expense-requests')
 def member_group_expense_requests(
     group_id:int, limit:int=Query(8,ge=1,le=50), offset:int=Query(0,ge=0), user:dict=Depends(current_user)
@@ -597,8 +595,7 @@ def count_expense_requests(status:str|None=None,_:dict=Depends(admin)):
     return {'total':int(total)}
 
 @app.get('/api/v1/requests/payouts/{request_id}/proof')
-def get_payout_proof(request_id: int, user: dict = Depends(current_user)):
-    with connect() as con:
+def get_payout_proof(request_id: int, user: dict = Depends(current_user)):    with connect() as con:
         require_columns(con,'payout_requests',{'id','requester_id','source_chat_id','screenshot_file_id'})
         row=con.execute('SELECT id,requester_id,source_chat_id,screenshot_file_id FROM payout_requests WHERE id=?',(request_id,)).fetchone()
         if not row: raise HTTPException(404,'Payout request not found')
@@ -797,8 +794,7 @@ def pin_wallet_in_group(wallet_id: int, _: dict = Depends(admin)):
     if row['group_id'] is None: raise HTTPException(409,'Bind this wallet to a Telegram group first')
     message=(f"👛 <b>КОШЕЛЁК {html_escape(str(row['name']))}</b>\n\n"
              f"<code>{html_escape(str(row['address']))}</code>\n\n"
-             "⚠️ Проверяйте адрес перед отправкой средств.")
-    try:
+             "⚠️ Проверяйте адрес перед отправкой средств.")    try:
         message_id=telegram_send_message(int(row['group_id']),message)
     except Exception as exc:
         raise HTTPException(502,f'Could not publish wallet message: {str(exc)[:200]}') from exc
@@ -997,8 +993,7 @@ def set_payout_status(request_id: int, payload: dict = Body(...), user: dict = D
                 raise HTTPException(409,'Only the administrator who started confirmation can verify this payout')
             duplicate=con.execute("SELECT 1 FROM payout_requests WHERE lower(COALESCE(tx_hash,''))=? AND id<>? AND status='paid' LIMIT 1",(tx,request_id)).fetchone()
             if duplicate: raise HTTPException(409,'This TXID is already assigned to another paid request')
-            con.execute('UPDATE payout_requests SET status=?,paid_at=?,tx_hash=?,admin_id=? WHERE id=?',(status,now,tx,int(user['id']),request_id))
-        else:
+            con.execute('UPDATE payout_requests SET status=?,paid_at=?,tx_hash=?,admin_id=? WHERE id=?',(status,now,tx,int(user['id']),request_id))        else:
             con.execute('UPDATE payout_requests SET status=?,confirmation_admin_id=NULL,admin_id=? WHERE id=?',(status,int(user['id']),request_id))
         result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
     if status in {'paid','cancelled'}:
@@ -1197,8 +1192,61 @@ def my_requests(limit: int = Query(50,ge=1,le=200), user: dict = Depends(current
                     out[key]=[{k:v for k,v in item.items() if k in allowed} for item in out[key]]
         return out
 
-_serverless_dispatcher = None
+@app.post("/internal/setup-telegram-webhook")
+async def setup_telegram_webhook(request: Request):
+    # One-time setup endpoint. Keep its setup credential separate from the
+    # Telegram delivery secret, and never return either secret to the caller.
+    setup_secret = os.getenv("TELEGRAM_WEBHOOK_SETUP_SECRET", "").strip()
+    supplied = request.headers.get("X-Telegram-Webhook-Setup-Secret", "")
+    if not setup_secret or not hmac.compare_digest(setup_secret, supplied):
+        raise HTTPException(403, "Invalid webhook setup credential")
+    if not BOT_TOKEN:
+        raise HTTPException(503, "BOT_TOKEN is not configured")
+    if not os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip():
+        raise HTTPException(503, "TELEGRAM_WEBHOOK_SECRET is not configured")
+    webapp_url = os.getenv("WEBAPP_URL", "").strip()
+    parsed = urllib.parse.urlsplit(webapp_url)
+    if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise HTTPException(503, "WEBAPP_URL must be a clean HTTPS base URL")
+    webhook_url = webapp_url.rstrip("/") + "/telegram/webhook"
+    payload = {
+        "url": webhook_url,
+        "secret_token": os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip(),
+        "allowed_updates": ["message", "callback_query", "my_chat_member"],
+        "drop_pending_updates": False,
+    }
+    telegram_request = urllib.request.Request(
+        "https://api.telegram.org/bot" + BOT_TOKEN + "/setWebhook",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(telegram_request, timeout=15) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(502, "Telegram setWebhook request failed") from exc
+    if not result.get("ok"):
+        raise HTTPException(502, "Telegram rejected the webhook configuration")
+    info_request = urllib.request.Request("https://api.telegram.org/bot" + BOT_TOKEN + "/getWebhookInfo")
+    try:
+        with urllib.request.urlopen(info_request, timeout=15) as response:
+            info = json.loads(response.read().decode("utf-8"))
+    except Exception:
+        info = {"ok": False}
+    details = info.get("result") or {}
+    return {
+        "ok": True,
+        "webhook_set": True,
+        "webhook_url": details.get("url") == webhook_url,
+        "pending_update_count": details.get("pending_update_count"),
+        "last_error_date": details.get("last_error_date"),
+        "last_error_message": details.get("last_error_message"),
+        "message": "Webhook configured; pending Telegram updates were preserved.",
+    }
 
+
+_serverless_dispatcher = None
 
 async def _get_serverless_dispatcher():
     global _serverless_dispatcher
