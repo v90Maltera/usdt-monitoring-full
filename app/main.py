@@ -197,13 +197,17 @@ def verify_tron_payout(txid: str, recipient: str, amount: str) -> None:
         if transferred==expected: return
     raise HTTPException(422,'TXID is not a confirmed USDT TRC20 transfer to the requested address for the exact amount')
 
-def positive_amount(value: Any) -> str:    try:
+def positive_amount(value: Any) -> str:
+    try:
         n = Decimal(str(value).replace(',', '.'))
-        if not n.is_finite() or n <= 0 or max(0, -n.normalize().as_tuple().exponent) > 6: raise ValueError
-        formatted=format(n, 'f')
-        if len(formatted)>32: raise ValueError
+        if not n.is_finite() or n <= 0 or max(0, -n.normalize().as_tuple().exponent) > 6:
+            raise ValueError
+        formatted = format(n, 'f')
+        if len(formatted) > 32:
+            raise ValueError
         return formatted
-    except Exception: raise HTTPException(422, 'Amount must be a positive decimal')
+    except Exception:
+        raise HTTPException(422, 'Amount must be a positive decimal')
 
 def verify_telegram_init_data(init_data: str) -> dict[str, Any]:
     if not BOT_TOKEN:
@@ -593,32 +597,46 @@ def count_expense_requests(status:str|None=None,_:dict=Depends(admin)):
     return {'total':int(total)}
 
 @app.get('/api/v1/requests/payouts/{request_id}/proof')
-def get_payout_proof(request_id: int, user: dict = Depends(current_user)):    with connect() as con:
-        require_columns(con,'payout_requests',{'id','requester_id','source_chat_id','screenshot_file_id'})
-        row=con.execute('SELECT id,requester_id,source_chat_id,screenshot_file_id FROM payout_requests WHERE id=?',(request_id,)).fetchone()        if not row: raise HTTPException(404,'Payout request not found')
+def get_payout_proof(request_id: int, user: dict = Depends(current_user)):
+    with connect() as con:
+        require_columns(con, 'payout_requests', {'id', 'requester_id', 'source_chat_id', 'screenshot_file_id'})
+        row = con.execute(
+            'SELECT id,requester_id,source_chat_id,screenshot_file_id FROM payout_requests WHERE id=?',
+            (request_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, 'Payout request not found')
         if not user.get('is_admin'):
-            if int(row['requester_id'] or 0) != int(user['id']): raise HTTPException(403,'You can only view proof for your own payout')
-            if not telegram_group_member(int(row['source_chat_id']),int(user['id'])): raise HTTPException(403,'You are not a member of this Telegram group')
-    path=local_payout_proof_for(request_id,row['screenshot_file_id'])
+            if int(row['requester_id'] or 0) != int(user['id']):
+                raise HTTPException(403, 'You can only view proof for your own payout')
+            if not telegram_group_member(int(row['source_chat_id']), int(user['id'])):
+                raise HTTPException(403, 'You are not a member of this Telegram group')
+    path = local_payout_proof_for(request_id, row['screenshot_file_id'])
     if path:
-        media={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp'}[path.suffix.lower()]
-        return FileResponse(path,media_type=media,filename=path.name,headers={'Cache-Control':'private, no-store'})
-    file_id=row['screenshot_file_id']
+        media = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp'}[path.suffix.lower()]
+        return FileResponse(path, media_type=media, filename=path.name, headers={'Cache-Control': 'private, no-store'})
+    file_id = row['screenshot_file_id']
     if file_id and not str(file_id).startswith('local:') and BOT_TOKEN:
         try:
-            meta_url=f'https://api.telegram.org/bot{BOT_TOKEN}/getFile?{urllib.parse.urlencode({"file_id":file_id})}'
-            with urllib.request.urlopen(meta_url,timeout=10) as response: meta=json.loads(response.read().decode('utf-8'))
-            if not meta.get('ok'): raise RuntimeError('Telegram getFile failed')
-            remote_path=str(meta['result']['file_path'])
-            file_url=f'https://api.telegram.org/file/bot{BOT_TOKEN}/{urllib.parse.quote(remote_path,safe="/")}'
-            with urllib.request.urlopen(file_url,timeout=15) as response: image_bytes=response.read(8*1024*1024+1)
-            if len(image_bytes)>8*1024*1024: raise HTTPException(413,'Stored proof exceeds 8 MB')
-            suffix=Path(remote_path).suffix.lower()
-            media={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp'}.get(suffix,'application/octet-stream')
-            return Response(image_bytes,media_type=media,headers={'Cache-Control':'private, no-store','Content-Disposition':f'inline; filename=payout-proof{suffix}'})
-        except HTTPException: raise
-        except Exception as exc: raise HTTPException(404,'Скриншот недоступен в Telegram. Данные выплаты сохранены.') from exc
-    raise HTTPException(404,'No payout proof is stored for this request')
+            meta_url = f'https://api.telegram.org/bot{BOT_TOKEN}/getFile?{urllib.parse.urlencode({"file_id": file_id})}'
+            with urllib.request.urlopen(meta_url, timeout=10) as response:
+                meta = json.loads(response.read().decode('utf-8'))
+            if not meta.get('ok'):
+                raise RuntimeError('Telegram getFile failed')
+            remote_path = str(meta['result']['file_path'])
+            file_url = f'https://api.telegram.org/file/bot{BOT_TOKEN}/{urllib.parse.quote(remote_path, safe="/")}'
+            with urllib.request.urlopen(file_url, timeout=15) as response:
+                image_bytes = response.read(8 * 1024 * 1024 + 1)
+            if len(image_bytes) > 8 * 1024 * 1024:
+                raise HTTPException(413, 'Stored proof exceeds 8 MB')
+            suffix = Path(remote_path).suffix.lower()
+            media = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp'}.get(suffix, 'application/octet-stream')
+            return Response(image_bytes, media_type=media, headers={'Cache-Control': 'private, no-store', 'Content-Disposition': f'inline; filename=payout-proof{suffix}'})
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(404, 'Скриншот недоступен в Telegram. Данные выплаты сохранены.') from exc
+    raise HTTPException(404, 'No payout proof is stored for this request')
 
 @app.post('/api/v1/requests/payouts/{request_id}/proof', status_code=200)
 def upload_payout_proof(
@@ -786,19 +804,28 @@ def refresh_wallet_balances(_: dict = Depends(admin)):
 @app.post('/api/v1/admin/wallets/{wallet_id}/pin')
 def pin_wallet_in_group(wallet_id: int, _: dict = Depends(admin)):
     with connect() as con:
-        row=con.execute('SELECT id,name,address,group_id FROM wallets WHERE id=?',(wallet_id,)).fetchone()
-    if not row: raise HTTPException(404,'Wallet not found')
-    if row['group_id'] is None: raise HTTPException(409,'Bind this wallet to a Telegram group first')
-    message=(f"👛 <b>КОШЕЛЁК {html_escape(str(row['name']))}</b>\n\n"
-             f"<code>{html_escape(str(row['address']))}</code>\n\n"
-             "⚠️ Проверяйте адрес перед отправкой средств.")    try:
-        message_id=telegram_send_message(int(row['group_id']),message)
+        row = con.execute(
+            'SELECT id,name,address,group_id FROM wallets WHERE id=?',
+            (wallet_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, 'Wallet not found')
+    if row['group_id'] is None:
+        raise HTTPException(409, 'Bind this wallet to a Telegram group first')
+    message = (
+        f"👛 <b>КОШЕЛЁК {html_escape(str(row['name']))}</b>\n\n"
+        f"<code>{html_escape(str(row['address']))}</code>\n\n"
+        "⚠️ Проверяйте адрес перед отправкой средств."
+    )
+    try:
+        message_id = telegram_send_message(int(row['group_id']), message)
     except Exception as exc:
-        raise HTTPException(502,f'Could not publish wallet message: {str(exc)[:200]}') from exc    try:
-        telegram_pin_message(int(row['group_id']),message_id)
-        return {'sent':True,'pinned':True,'message_id':message_id}
+        raise HTTPException(502, f'Could not publish wallet message: {str(exc)[:200]}') from exc
+    try:
+        telegram_pin_message(int(row['group_id']), message_id)
+        return {'sent': True, 'pinned': True, 'message_id': message_id}
     except Exception as exc:
-        return {'sent':True,'pinned':False,'message_id':message_id,'warning':str(exc)[:200]}
+        return {'sent': True, 'pinned': False, 'message_id': message_id, 'warning': str(exc)[:200]}
 
 @app.post('/api/v1/wallets', status_code=201)
 def create_wallet(payload: dict = Body(...), _: dict = Depends(admin)):
@@ -1195,7 +1222,8 @@ async def setup_telegram_webhook(
     # One-time setup endpoint. Keep its setup credential separate from the
     # Telegram delivery secret, and never return either secret to the caller.
     setup_secret = os.getenv("TELEGRAM_WEBHOOK_SETUP_SECRET", "").strip()
-    supplied = setup_secret_header or ""    if not setup_secret or not hmac.compare_digest(setup_secret, supplied):
+    supplied = setup_secret_header or ""
+    if not setup_secret or not hmac.compare_digest(setup_secret, supplied):
         raise HTTPException(403, "Invalid webhook setup credential")
     if not BOT_TOKEN:
         raise HTTPException(503, "BOT_TOKEN is not configured")
