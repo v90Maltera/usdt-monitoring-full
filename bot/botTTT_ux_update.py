@@ -663,43 +663,27 @@ async def cmd_open_app(message: Message):
     await message.answer("Открой веб-панель USDT MONITORING:", reply_markup=keyboard)
 
 async def cmd_start(message: Message, bot: Bot):
-    # Администраторы получают Telegram-панель; участники — кнопку запуска Mini App.
-    if message.chat.type == "private":
-        admin_ids = {x.strip() for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip()}
-        if not message.from_user or str(message.from_user.id) not in admin_ids:
-            keyboard=mini_app_keyboard()
-            if keyboard:
-                await message.answer("Добро пожаловать в USDT MONITORING. Открой приложение, чтобы увидеть свои рабочие группы и заявки.", reply_markup=keyboard)
-            else:
-                await message.answer("Mini App ещё не настроен. Попроси администратора указать WEBAPP_URL.", reply_markup=ReplyKeyboardRemove())
-            return
-    is_admin_user = await is_authorized_admin(message, bot)
-    # Reply-клавиатура показывается только в личке: в группе Telegram отображает её всем участникам.
-    markup = admin_reply_keyboard() if is_admin_user and message.chat.type == "private" else ReplyKeyboardRemove()
-    extra = "\n\nАдмин-меню находится внизу клавиатуры." if is_admin_user and message.chat.type == "private" else ""
+    # Единое приветствие с запуском Mini App для всех пользователей.
+    is_private = message.chat.type == "private"
+    is_admin_user = await is_authorized_admin(message, bot) if is_private else False
+    app_keyboard = mini_app_keyboard() if is_private else None
     welcome_text = (
-        "<b>USDT MONITOR</b>\n"
-        "<i>Мониторинг и учёт операций в сети TRC20</i>\n\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        "💰 <b>Контроль баланса</b>\n"
-        "Следите за балансами кошельков и поступлением средств.\n\n"
-        "📊 <b>Прозрачный учёт</b>\n"
-        "История переводов и ручные расходы ведутся отдельно.\n\n"
-        "🔐 <b>Управление кошельками</b>\n"
-        "Кошельки и их мониторинг доступны через меню бота.\n\n"
-        "💸 <b>Запросы выплат</b>\n"
-        "В группах можно отправлять запросы на выплату и прикладывать подтверждение операции.\n\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        "🤖 <b>Автоматический мониторинг</b>\n"
-        "Бот отслеживает переводы USDT TRC20.\n"
-        "Для пошаговых действий используйте кнопку «❌ Отмена», если передумали."
-        + ("\n\n🛠 <b>Админ-меню находится внизу клавиатуры.</b>" if is_admin_user and message.chat.type == "private" else "")
+        "Добро пожаловать.\n"
+        "Для продолжения работы откройте приложение"
     )
-    await message.answer(welcome_text, reply_markup=markup)
-    if is_admin_user and message.chat.type == "private":
-        app_keyboard=mini_app_keyboard()
-        if app_keyboard:
-            await message.answer("Веб-панель доступна по кнопке:", reply_markup=app_keyboard)
+    if app_keyboard:
+        # Админская reply-клавиатура остаётся доступной, а Mini App открывается
+        # отдельной inline-кнопкой в приветственном сообщении.
+        await message.answer(welcome_text, reply_markup=app_keyboard)
+    elif is_private:
+        await message.answer(
+            welcome_text + "\n\nПриложение временно недоступно. Попробуйте позже.",
+            reply_markup=admin_reply_keyboard() if is_admin_user else ReplyKeyboardRemove()
+        )
+    else:
+        await message.answer(welcome_text + "\n\nОткройте личный чат с ботом, чтобы запустить приложение.")
+    if is_admin_user and is_private:
+        await message.answer("Админ-меню находится внизу клавиатуры.", reply_markup=admin_reply_keyboard())
         await render_admin_home(message)
 
 async def admin_menu_handler(message: Message, bot: Bot, state: FSMContext):
