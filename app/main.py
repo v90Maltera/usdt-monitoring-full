@@ -582,6 +582,36 @@ def payout_has_proof(item: dict) -> bool:
         return local_payout_proof_for(int(item['id']),str(file_id)) is not None
     return bool(file_id or local_payout_proof_for(int(item['id']),file_id))
 
+
+@app.delete('/api/v1/requests/payouts/{request_id}')
+def delete_payout_request(request_id: int, _: dict = Depends(admin)):
+    proof_path=None
+    with write_connect() as con:
+        require_columns(con,'payout_requests',{'id','screenshot_file_id'})
+        row=con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone()
+        if not row: raise HTTPException(404,'Payout request not found')
+        proof_path=local_payout_proof_for(request_id,row['screenshot_file_id'])
+        con.execute('DELETE FROM payout_requests WHERE id=?',(request_id,))
+    if proof_path:
+        try: proof_path.unlink(missing_ok=True)
+        except OSError: pass
+    return {'deleted':request_id}
+
+
+@app.delete('/api/v1/requests/expenses/{request_id}')
+def delete_expense_request(request_id: int, _: dict = Depends(admin)):
+    receipt_path=None
+    with write_connect() as con:
+        require_columns(con,'expense_requests',{'id'})
+        row=con.execute('SELECT * FROM expense_requests WHERE id=?',(request_id,)).fetchone()
+        if not row: raise HTTPException(404,'Expense request not found')
+        receipt_path=local_receipt_for(request_id)
+        con.execute('DELETE FROM expense_requests WHERE id=?',(request_id,))
+    if receipt_path:
+        try: receipt_path.unlink(missing_ok=True)
+        except OSError: pass
+    return {'deleted':request_id}
+
 @app.get('/api/v1/requests/payouts/count')
 def count_payout_requests(status:str|None=None,_:dict=Depends(admin)):
     sql='SELECT COUNT(*) FROM payout_requests'; params=[]
@@ -663,10 +693,10 @@ def upload_payout_proof(
             raise HTTPException(409,'Only the administrator who started confirmation can upload proof')
     if DATABASE_URL:
         now=int(time.time())
-        message=(f"✅ <b>ВЫПЛАТА ОТМЕЧЕНА ПО РУЧНОМУ ПОДТВЕРЖДЕНИЮ · #{request_id}</b>\\n\\n"
-                 f"💰 Сумма: <b>{html_escape(str(row['amount']))} USDT</b>\\n"
-                 f"👛 Получатель: <code>{html_escape(str(row['wallet_address']))}</code>\\n"
-                 f"📝 Назначение: {html_escape(str(row['purpose'] or '—'))}\\n"
+        message=(f"✅ <b>ВЫПЛАТА ОТМЕЧЕНА ПО РУЧНОМУ ПОДТВЕРЖДЕНИЮ · #{request_id}</b>\n\n"
+                 f"💰 Сумма: <b>{html_escape(str(row['amount']))} USDT</b>\n"
+                 f"👛 Получатель: <code>{html_escape(str(row['wallet_address']))}</code>\n"
+                 f"📝 Назначение: {html_escape(str(row['purpose'] or '—'))}\n"
                  "📸 Администратор приложил скриншот. Это ручное подтверждение, не проверка блокчейна.")
         try:
             _, file_id = telegram_send_photo(
@@ -683,6 +713,7 @@ def upload_payout_proof(
                 raise HTTPException(409,'Payout state changed or confirmation belongs to another administrator')
             con.execute("UPDATE payout_requests SET status='paid',paid_at=?,screenshot_file_id=?,tx_hash=NULL,admin_id=?,confirmation_admin_id=? WHERE id=?",
                         (now,file_id,int(user['id']),int(user['id']),request_id))
+            record_payout_as_expense(con,row,user,now)
             result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
         result['group_notification_sent']=True
         result['proof_storage']='telegram'
@@ -707,6 +738,7 @@ def upload_payout_proof(
                 raise HTTPException(409,'Payout state changed or confirmation belongs to another administrator')
             con.execute("UPDATE payout_requests SET status='paid',paid_at=?,screenshot_file_id=?,tx_hash=NULL,admin_id=?,confirmation_admin_id=? WHERE id=?",
                         (now,f'local:{final_path.name}',int(user['id']),int(user['id']),request_id))
+            record_payout_as_expense(con,row,user,now)
             result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
     except Exception:
         # A file without a committed DB reference is an orphan; do not leave it behind.
@@ -987,6 +1019,36 @@ def create_payout(payload: dict = Body(...), user: dict = Depends(current_user))
         result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
     return result
 
+def record_payout_as_expense(con, payout, user, now: int):
+    """Mirror a confirmed payout into the expense ledger exactly once."""
+    require_columns(con,'expenses',{'wallet_id','amount','currency','category','note','created_at','created_by','created_by_name','group_id'})
+    marker=f"[PAYOUT_REQUEST:{int(payout['id'])}]"
+    note=(marker+" Выплата · "+str(payout['purpose'] or 'без назначения')).strip()[:1000]
+    existing=con.execute('SELECT id FROM expenses WHERE note LIKE ? LIMIT 1',(marker+'%',)).fetchone()
+    if existing:
+        return int(existing['id'])
+    cur=con.execute(
+        'INSERT INTO expenses(wallet_id,amount,currency,category,note,created_at,created_by,created_by_name,group_id) VALUES(NULL,?,?,?,?,?,?,?,?)',
+        (str(payout['amount']),'USDT','выплата группы',note,now,int(user['id']),str(user.get('first_name') or 'Admin'),int(payout['source_chat_id']))
+    )
+    return int(cur.lastrowid)
+
+
+@app.post('/api/v1/admin/payout-expenses/backfill')
+def backfill_paid_payout_expenses(user: dict = Depends(admin)):
+    created=0
+    with write_connect() as con:
+        require_columns(con,'payout_requests',{'id','status','amount','purpose','source_chat_id'})
+        paid=con.execute("SELECT * FROM payout_requests WHERE status='paid' ORDER BY id").fetchall()
+        for payout in paid:
+            marker=f"[PAYOUT_REQUEST:{int(payout['id'])}]"
+            exists=con.execute('SELECT 1 FROM expenses WHERE note LIKE ? LIMIT 1',(marker+'%',)).fetchone()
+            if not exists:
+                record_payout_as_expense(con,payout,user,int(payout['paid_at'] or time.time()))
+                created+=1
+    return {'created':created}
+
+
 @app.post('/api/v1/requests/payouts/{request_id}/status')
 def set_payout_status(request_id: int, payload: dict = Body(...), user: dict = Depends(admin)):
     import re
@@ -1022,6 +1084,7 @@ def set_payout_status(request_id: int, payload: dict = Body(...), user: dict = D
             duplicate=con.execute("SELECT 1 FROM payout_requests WHERE lower(COALESCE(tx_hash,''))=? AND id<>? AND status='paid' LIMIT 1",(tx,request_id)).fetchone()
             if duplicate: raise HTTPException(409,'This TXID is already assigned to another paid request')
             con.execute('UPDATE payout_requests SET status=?,paid_at=?,tx_hash=?,admin_id=? WHERE id=?',(status,now,tx,int(user['id']),request_id))
+            record_payout_as_expense(con,row,user,now)
         else:
             con.execute('UPDATE payout_requests SET status=?,confirmation_admin_id=NULL,admin_id=? WHERE id=?',(status,int(user['id']),request_id))
         result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
