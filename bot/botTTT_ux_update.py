@@ -649,7 +649,12 @@ def mini_app_keyboard():
     if not WEBAPP_URL.startswith('https://'):
         return None
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="Открыть приложение", web_app=WebAppInfo(url=WEBAPP_URL), style="success")
+        InlineKeyboardButton(
+            text="Открыть приложение",
+            web_app=WebAppInfo(url=WEBAPP_URL),
+            style="success",
+            icon_custom_emoji_id="5447486009983937048",
+        )
     ]])
 
 async def cmd_open_app(message: Message):
@@ -663,18 +668,23 @@ async def cmd_open_app(message: Message):
     await message.answer("Открой веб-панель USDT MONITORING:", reply_markup=keyboard)
 
 async def cmd_start(message: Message, bot: Bot):
-    # Убираем старую reply-клавиатуру без отдельного технического уведомления.
-    is_private = message.chat.type == "private"
-    app_keyboard = mini_app_keyboard() if is_private else None
-    if is_private:
-        await message.answer("Добро пожаловать.", reply_markup=ReplyKeyboardRemove())
-        if app_keyboard:
-            await message.answer("Для продолжения работы откройте приложение", reply_markup=app_keyboard)
-        else:
-            await message.answer("Для продолжения работы приложение временно недоступно. Попробуйте позже.")
+    if message.chat.type != "private":
+        await message.answer(
+            "Добро пожаловать.\\nДля продолжения использования мониторинга откройте личный чат с ботом."
+        )
+        return
+
+    text = (
+        '<tg-emoji emoji-id="5447416148045897912">👋</tg-emoji> '
+        '<b>Добро пожаловать!</b>\\n\\n'
+        '<b>Для продолжения использования мониторинга откройте приложение!</b>'
+    )
+    keyboard = mini_app_keyboard()
+    if keyboard:
+        await message.answer(text, reply_markup=keyboard)
     else:
         await message.answer(
-            "Добро пожаловать.\nДля продолжения работы откройте личный чат с ботом."
+            text + "\\n\\nПриложение временно недоступно. Попробуйте позже."
         )
 
 async def admin_menu_handler(message: Message, bot: Bot, state: FSMContext):
