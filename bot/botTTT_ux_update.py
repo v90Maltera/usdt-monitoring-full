@@ -669,13 +669,13 @@ async def cmd_open_app(message: Message):
 async def cmd_start(message: Message, bot: Bot):
     if message.chat.type != "private":
         await message.answer(
-            "Добро пожаловать.\\nДля продолжения использования мониторинга откройте личный чат с ботом."
+            "Добро пожаловать.\nДля продолжения использования мониторинга откройте личный чат с ботом."
         )
         return
 
     text = (
-        '<tg-emoji emoji-id="5447416148045897912">👋</tg-emoji> '
-        '<b>Добро пожаловать!</b>\\n\\n'
+        '👋 '
+        '<b>Добро пожаловать!</b>\n\n'
         '<b>Для продолжения использования мониторинга откройте приложение!</b>'
     )
     keyboard = mini_app_keyboard()
@@ -683,7 +683,7 @@ async def cmd_start(message: Message, bot: Bot):
         await message.answer(text, reply_markup=keyboard)
     else:
         await message.answer(
-            text + "\\n\\nПриложение временно недоступно. Попробуйте позже."
+            text + "\n\nПриложение временно недоступно. Попробуйте позже."
         )
 
 async def admin_menu_handler(message: Message, bot: Bot, state: FSMContext):
