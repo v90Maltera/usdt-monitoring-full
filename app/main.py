@@ -1021,7 +1021,8 @@ def set_payout_status(request_id: int, payload: dict = Body(...), user: dict = D
             con.execute('UPDATE payout_requests SET status=?,confirmation_admin_id=NULL,admin_id=? WHERE id=?',(status,int(user['id']),request_id))
         result=dict(con.execute('SELECT * FROM payout_requests WHERE id=?',(request_id,)).fetchone())
     if status in {'paid','cancelled'}:
-        if status=='paid':            group_message=(f"✅ <b>ВЫПЛАТА ВЫПОЛНЕНА · #{request_id}</b>\n\n"
+        if status=='paid':
+            group_message=(f"✅ <b>ВЫПЛАТА ВЫПОЛНЕНА · #{request_id}</b>\n\n"
                            f"💰 Сумма: <b>{html_escape(str(result['amount']))} USDT</b>\n"
                            f"👛 Получатель: <code>{html_escape(str(result['wallet_address']))}</code>\n"
                            f"📝 Назначение: {html_escape(str(result['purpose'] or '—'))}\n"
