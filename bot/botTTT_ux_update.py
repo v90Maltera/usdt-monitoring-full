@@ -2850,16 +2850,25 @@ async def cmd_register_group(message: Message, bot: Bot):
     if message.chat.type not in ("group", "supergroup"):
         await message.answer("Команду нужно вызвать в рабочей группе.")
         return
-    bot_status = "member"
     try:
         me = await bot.get_me()
         member = await bot.get_chat_member(message.chat.id, me.id)
-        bot_status = member.status
+        if member.status not in ("member", "administrator", "creator") and not (
+            member.status == "restricted" and getattr(member, "is_member", False)
+        ):
+            await message.answer("❌ Бот должен оставаться участником группы, чтобы зарегистрировать её.")
+            return
     except Exception:
-        log.warning("Could not inspect bot status in group %s", message.chat.id, exc_info=True)
+        log.warning("Could not verify bot membership in group %s", message.chat.id, exc_info=True)
+        await message.answer("❌ Не удалось проверить присутствие бота в группе. Попробуй ещё раз.")
+        return
+
+    # "approved" means the group was explicitly registered with /registergroup.
+    # Telegram's actual membership is checked above; the UI can now show Одобрена.
     await register_group_chat(message.chat.id, message.chat.title or str(message.chat.id),
-                              message.chat.type, bot_status, message.from_user.id if message.from_user else None)
-    await message.answer("✅ Группа зарегистрирована в USDT MONITORING. Теперь её можно выбрать в Mini App.")
+                              message.chat.type, "approved",
+                              message.from_user.id if message.from_user else None)
+    await message.answer("✅ Группа одобрена и зарегистрирована в USDT MONITORING. Теперь её можно выбрать в Mini App.")
 
 
 def build_dispatcher(storage=None):
@@ -2870,6 +2879,7 @@ def build_dispatcher(storage=None):
     """
     dp = Dispatcher(storage=storage or MemoryStorage())
     dp.message.register(cmd_start, CommandStart())
+    dp.message.register(cmd_register_group, Command("registergroup", ignore_case=True))
     dp.my_chat_member.register(bot_group_membership_changed)
     return dp
 
