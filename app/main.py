@@ -942,8 +942,13 @@ def notify_admins(message: str) -> list[tuple[int,int]]:
 
 @app.post('/api/v1/requests/payouts', status_code=201)
 def create_payout(payload: dict = Body(...), user: dict = Depends(current_user)):
-    gid=payload.get('group_id'); address=str(payload.get('wallet_address','')).strip(); purpose=str(payload.get('purpose','')).strip()
-    if not isinstance(gid,int) or gid>=0: raise HTTPException(422,'Valid group_id required')
+    gid_raw=payload.get('group_id'); address=str(payload.get('wallet_address','')).strip(); purpose=str(payload.get('purpose','')).strip()
+    try:
+        if isinstance(gid_raw,bool): raise ValueError('boolean is not a group ID')
+        gid=int(gid_raw)
+    except (TypeError,ValueError):
+        raise HTTPException(422,'Valid group_id required')
+    if gid>=0: raise HTTPException(422,'Valid group_id required')
     if not user.get('is_admin') and not telegram_group_member(gid, int(user['id'])): raise HTTPException(403,'You are not a member of this Telegram group')
     if not valid_tron_address(address): raise HTTPException(422,'Invalid TRON address or Base58Check checksum')
     if not purpose or len(purpose)>500: raise HTTPException(422,'Purpose required (max 500 chars)')
