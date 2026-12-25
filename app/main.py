@@ -1349,7 +1349,17 @@ async def _get_serverless_dispatcher():
         if not DATABASE_URL:
             raise HTTPException(503, "DATABASE_URL is required for Telegram webhook mode")
         # The bot dispatcher intentionally exposes only /start; all operations live in the Mini App.
+        from aiogram import Bot as TelegramBot
+        from aiogram.types import BotCommand
         from bot.botTTT_ux_update import PostgresFSMStorage, build_dispatcher
+        # Also remove legacy commands such as /menu from Telegram's slash-command picker.
+        command_bot = TelegramBot(BOT_TOKEN)
+        try:
+            await command_bot.set_my_commands([BotCommand(command="start", description="Открыть Mini App")])
+        except Exception:
+            pass
+        finally:
+            await command_bot.session.close()
         _serverless_dispatcher = build_dispatcher(storage=PostgresFSMStorage())
     return _serverless_dispatcher
 
