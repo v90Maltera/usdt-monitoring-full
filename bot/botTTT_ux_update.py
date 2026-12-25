@@ -650,10 +650,9 @@ def mini_app_keyboard():
         return None
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(
-            text="Открыть приложение",
+            text="🚀 Открыть приложение",
             web_app=WebAppInfo(url=WEBAPP_URL),
             style="success",
-            icon_custom_emoji_id="5447486009983937048",
         )
     ]])
 
