@@ -245,17 +245,27 @@ def main():
                     tx_merged += 1
                 stats["transactions"] = {"source_rows_merged": tx_merged}
 
-                # Volatile monitor cursor state should take the newest source value.
+                # Volatile monitor cursor state belongs to a wallet. If its source
+                # wallet was deleted, skip only that orphan cursor: there is no
+                # valid target wallet to attach it to, and the cursor is rebuildable.
                 if "wallet_monitor_state" in available:
                     cols = source_columns(src, "wallet_monitor_state")
                     n = 0
+                    skipped_orphans = 0
                     for rec in rows(src, "wallet_monitor_state", cols):
                         wid = int(rec["wallet_id"])
                         if wid not in wallet_map:
-                            raise RuntimeError(f"wallet_monitor_state references unknown source wallet id {wid}")
+                            orphan_wallet_references.append({
+                                "table": "wallet_monitor_state", "row_id": wid,
+                                "source_wallet_id": wid, "action": "skipped_orphan_monitor_cursor",
+                            })
+                            skipped_orphans += 1
+                            continue
                         upsert(dst, "wallet_monitor_state", {"wallet_id": wallet_map[wid], "last_txid": rec["last_txid"]}, ("wallet_id",))
                         n += 1
-                    stats["wallet_monitor_state"] = {"source_rows_merged": n}
+                    stats["wallet_monitor_state"] = {
+                        "source_rows_merged": n, "orphan_rows_skipped": skipped_orphans,
+                    }
 
                 # Remaining tables are merged only when present in the source.
                 for table in ("settings", "payout_admin_sessions", "bot_groups", "bot_fsm_state", "telegram_update_receipts"):
