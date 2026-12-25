@@ -1039,7 +1039,7 @@ def record_payout_as_expense(con, payout, user, now: int):
 def backfill_paid_payout_expenses(user: dict = Depends(admin)):
     created=0
     with write_connect() as con:
-        require_columns(con,'payout_requests',{'id','status','amount','purpose','source_chat_id'})
+        require_columns(con,'payout_requests',{'id','status','amount','purpose','source_chat_id','admin_id','paid_at'})
         paid=con.execute("SELECT * FROM payout_requests WHERE status='paid' ORDER BY id").fetchall()
         for payout in paid:
             marker=f"Выплата по заявке #{int(payout['id'])}"
